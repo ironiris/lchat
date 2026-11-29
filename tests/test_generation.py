@@ -12,7 +12,7 @@ import unittest
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from lchat import complete, generate
+from lchat import complete, generate, wrap_markdown_bold
 from lchat_web import DEFAULTS, make_handler
 
 
@@ -44,6 +44,18 @@ class Handler(BaseHTTPRequestHandler):
 
 
 class GenerationTests(unittest.TestCase):
+    def test_star_emphasis_is_bold_in_plain_output(self):
+        cases = [
+            ('*강조*', [('강조', True)]),
+            ('**강조**', [('강조', True)]),
+            ('***강조***', [('강조', True)]),
+            ('****강조****', [('강조', True)]),
+            ('***강조(A)***뒤', [('강조(A)', True), ('뒤', False)]),
+        ]
+        for text, expected in cases:
+            segments = [(segment, bold) for line in wrap_markdown_bold(text, 60) for segment, bold in line]
+            self.assertEqual(segments, expected, text)
+
     @classmethod
     def setUpClass(cls):
         cls.server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)

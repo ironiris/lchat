@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from textual.events import MouseMove, MouseScrollDown, MouseScrollUp
 
-from lchat_tui import ChatApp, ChatTableContent, Composer, ModelScreen, SettingsScreen, TABLE_BOX, chat_markdown_parser
+from lchat_tui import ChatApp, ChatTableContent, Composer, ModelScreen, Select, SettingsScreen, TABLE_BOX, chat_markdown_parser
 
 
 def arguments(path):
@@ -90,6 +90,64 @@ class TextualTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(len(emphasized), 1)
                 self.assertEqual(paragraph._text.plain[emphasized[0].start:emphasized[0].end], '“태양빛이 파란색 빛을 잘 흩기 때문”')
 
+    async def test_korean_bold_with_parentheses_and_adjacent_text(self):
+        text = '먼지나 물방울이 많으면 입자가 더 커져서 **미에 산란(Mie scattering)**이 늘어납니다.'
+        def reply(args, url, events, payload, started):
+            events.put(('done', {'content': text, 'thinking': '', 'metrics': {
+                'first_text_seconds': .1, 'total_seconds': 1.0, 'generation_seconds': .9,
+                'tokens_per_second': 10.0, 'exact_tokens': True}}))
+        parser = chat_markdown_parser()
+        tokens = parser.parse(text)[1].children
+        self.assertEqual([token.type for token in tokens].count('strong_open'), 1)
+        self.assertEqual(''.join(token.content for token in tokens), text.replace('**', ''))
+        with patch('lchat_tui.fetch_models_response', return_value=b'{"data":[{"id":"test"}]}'), patch('lchat_tui.generate', side_effect=reply):
+            app = ChatApp(arguments('/tmp/nonexistent-lchat-config'), 'http://localhost:8070/v1/chat/completions')
+            async with app.run_test(size=(100, 30)) as pilot:
+                await pilot.pause(.2)
+                await pilot.press('x', 'enter')
+                await pilot.pause(.5)
+                paragraph = app.query_one('MarkdownParagraph')
+                self.assertEqual(paragraph._text.plain, text.replace('**', ''))
+                emphasized = [span for span in paragraph._text.spans if span.style and span.style.bold]
+                self.assertEqual(len(emphasized), 1)
+                self.assertEqual(paragraph._text.plain[emphasized[0].start:emphasized[0].end], '미에 산란(Mie scattering)')
+
+    async def test_korean_bold_with_ascii_quotes_and_adjacent_text(self):
+        text = '빛의 산란은 **"파란색 빛"** 때문에, 반사는 **\'흰색 빛\'** 때문에 일어납니다.'
+        def reply(args, url, events, payload, started):
+            events.put(('done', {'content': text, 'thinking': '', 'metrics': {
+                'first_text_seconds': .1, 'total_seconds': 1.0, 'generation_seconds': .9,
+                'tokens_per_second': 10.0, 'exact_tokens': True}}))
+        parser = chat_markdown_parser()
+        tokens = parser.parse(text)[1].children
+        self.assertEqual([token.type for token in tokens].count('strong_open'), 2)
+        self.assertEqual(''.join(token.content for token in tokens), text.replace('**', ''))
+        with patch('lchat_tui.fetch_models_response', return_value=b'{"data":[{"id":"test"}]}'), patch('lchat_tui.generate', side_effect=reply):
+            app = ChatApp(arguments('/tmp/nonexistent-lchat-config'), 'http://localhost:8070/v1/chat/completions')
+            async with app.run_test(size=(100, 30)) as pilot:
+                await pilot.pause(.2)
+                await pilot.press('x', 'enter')
+                await pilot.pause(.5)
+                paragraph = app.query_one('MarkdownParagraph')
+                self.assertEqual(paragraph._text.plain, text.replace('**', ''))
+                emphasized = [span for span in paragraph._text.spans if span.style and span.style.bold]
+                self.assertEqual(len(emphasized), 2)
+                self.assertEqual([paragraph._text.plain[span.start:span.end] for span in emphasized],
+                    ['"파란색 빛"', "'흰색 빛'"])
+
+    async def test_star_emphasis_is_rendered_bold(self):
+        parser = chat_markdown_parser()
+        for text in ('*강조*', '**강조**', '***강조***', '****강조****'):
+            tokens = parser.parse(text)[1].children
+            types = [token.type for token in tokens]
+            self.assertGreaterEqual(types.count('strong_open'), 1, text)
+            self.assertEqual(types.count('em_open'), 0, text)
+            self.assertEqual(''.join(token.content for token in tokens), '강조', text)
+        tokens = parser.parse('***강조(A)***뒤')[1].children
+        self.assertEqual(''.join(token.content for token in tokens), '강조(A)뒤')
+        self.assertNotIn('em_open', [token.type for token in tokens])
+        self.assertIn('hr', [token.type for token in parser.parse('***\n\n강조')])
+
     async def test_chat_colors_headings_rules_math_and_tables(self):
         def styled_response(args, url, events, payload, started):
             content = ('평문 **강조** 와 $x^2$\n\n# 1단계 제목\n\n## 2단계 제목\n\n### 3단계 제목\n\n---\n\n***\n\n'
@@ -162,6 +220,62 @@ class TextualTests(unittest.IsolatedAsyncioTestCase):
                 await pilot.press("escape")
                 await pilot.pause()
                 self.assertIs(app.focused, composer)
+
+    async def test_startup_model_screen_selects_with_enter(self):
+        models = b'{"data":[{"id":"first"},{"id":"second"}]}'
+        with patch("lchat_tui.fetch_models_response", return_value=models), patch("lchat_tui.generate", side_effect=fake_generate):
+            args = arguments("/tmp/nonexistent-lchat-config")
+            args.model = ""
+            app = ChatApp(args, "http://localhost:8070/v1/chat/completions")
+            async with app.run_test(size=(100, 30)) as pilot:
+                await pilot.pause(.3)
+                self.assertIsInstance(app.screen, ModelScreen)
+                self.assertEqual(app.focused.id, "choose")
+                await pilot.press("enter")
+                await pilot.pause()
+                self.assertNotIsInstance(app.screen, ModelScreen)
+                self.assertEqual(app.args.model, "first")
+                self.assertEqual(app.conversation, [])
+
+    async def test_model_screen_arrow_keys_spin_models(self):
+        models = b'{"data":[{"id":"first"},{"id":"second"}]}'
+        with patch("lchat_tui.fetch_models_response", return_value=models):
+            args = arguments("/tmp/nonexistent-lchat-config")
+            args.model = ""
+            app = ChatApp(args, "http://localhost:8070/v1/chat/completions")
+            async with app.run_test(size=(100, 30)) as pilot:
+                await pilot.pause(.3)
+                select = app.screen.query_one("#model-select", Select)
+                await pilot.press("down")
+                await pilot.pause(.1)
+                self.assertEqual(select.value, "second")
+                await pilot.press("up")
+                await pilot.pause(.1)
+                self.assertEqual(select.value, "first")
+                await pilot.press("down", "down")
+                await pilot.pause(.1)
+                self.assertEqual(select.value, "first")
+                self.assertFalse(select.expanded)
+                await pilot.press("enter")
+                await pilot.pause()
+                self.assertEqual(app.args.model, "first")
+
+    async def test_single_model_arrows_move_button_focus(self):
+        with patch("lchat_tui.fetch_models_response", return_value=b'{"data":[{"id":"only"}]}'):
+            args = arguments("/tmp/nonexistent-lchat-config")
+            args.model = ""
+            app = ChatApp(args, "http://localhost:8070/v1/chat/completions")
+            async with app.run_test(size=(100, 30)) as pilot:
+                await pilot.pause(.3)
+                await pilot.press("down")
+                await pilot.pause(.2)
+                self.assertEqual(app.focused.id, "cancel")
+                await pilot.press("down")
+                await pilot.pause(.2)
+                self.assertEqual(app.focused.id, "choose")
+                await pilot.press("enter")
+                await pilot.pause()
+                self.assertEqual(app.args.model, "only")
 
     async def test_quit_shortcuts(self):
         for key in ("ctrl+q", "ctrl+d"):

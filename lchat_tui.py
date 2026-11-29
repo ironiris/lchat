@@ -28,20 +28,20 @@ TABLE_BOX = Box("┌─┬┒\n│ │┃\n├─┼┨\n│ │┃\n├─┼�
 
 
 def tokenize_emphasis(state: StateInline, silent: bool) -> bool:
-    """Allow Korean text adjacent to bold spans containing typographic quotes."""
+    """Allow Korean text adjacent to bold spans touching quotes (including ASCII) or brackets."""
     start = state.pos
     marker = state.src[start]
     if silent or marker not in ("_", "*"):
         return False
     scanned = state.scanDelims(start, marker == "*")
     can_open, can_close = scanned.can_open, scanned.can_close
-    if marker == "*" and scanned.length == 2:
+    if marker == "*" and scanned.length >= 1:
         previous = state.src[start - 1] if start else " "
         end = start + scanned.length
         following = state.src[end] if end < state.posMax else " "
-        if following in "“‘「『《〈«" and not previous.isspace():
+        if following in "“‘\"'「『《〈«([{" and not previous.isspace():
             can_open = True
-        if previous in "”’」』》〉»" and not following.isspace():
+        if previous in "”’\"'」』》〉»)]}" and not following.isspace():
             can_close = True
     for _ in range(scanned.length):
         token = state.push("text", "", 0)
@@ -52,9 +52,22 @@ def tokenize_emphasis(state: StateInline, silent: bool) -> bool:
     return True
 
 
+def bolden_star_emphasis(state: Any) -> None:
+    """Render star emphasis as bold; italics do not read well in the terminal."""
+    for token in state.tokens:
+        if token.type != "inline" or not token.children:
+            continue
+        for child in token.children:
+            if child.type == "em_open" and child.markup == "*":
+                child.type = "strong_open"
+            elif child.type == "em_close" and child.markup == "*":
+                child.type = "strong_close"
+
+
 def chat_markdown_parser() -> MarkdownIt:
     parser = MarkdownIt("gfm-like")
     parser.inline.ruler.at("emphasis", tokenize_emphasis)
+    parser.core.ruler.push("bolden_star_emphasis", bolden_star_emphasis)
     return parser
 
 
@@ -157,7 +170,35 @@ class Composer(TextArea):
 
 class ModelScreen(ModalScreen):
     CSS = """ModelScreen { align: center middle; } #model-dialog { width: 70%; height: auto; max-height: 80%; border: round $primary; background: $surface; padding: 1 2; }"""
-    BINDINGS = [("escape", "dismiss", "취소")]
+    BINDINGS = [
+        ("escape", "dismiss", "취소"),
+        Binding("up", "previous_model", "이전 모델", show=False, priority=True),
+        Binding("down", "next_model", "다음 모델", show=False, priority=True),
+    ]
+    AUTO_FOCUS = "#choose"
+
+    def on_mount(self) -> None:
+        self.query_one("#choose", Button).focus()
+
+    def action_previous_model(self) -> bool:
+        return self._spin_model(-1)
+
+    def action_next_model(self) -> bool:
+        return self._spin_model(1)
+
+    def _spin_model(self, step: int) -> bool:
+        select = self.query_one("#model-select", Select)
+        if select.expanded:
+            return False
+        if len(self.models) < 2:
+            buttons = ["choose", "cancel"]
+            current = getattr(self.focused, "id", None)
+            index = buttons.index(current) if current in buttons else -1
+            self.query_one("#" + buttons[(index + step) % len(buttons)], Button).focus()
+            return True
+        index = self.models.index(select.value) if select.value in self.models else 0
+        select.value = self.models[(index + step) % len(self.models)]
+        return True
 
     def __init__(self, models: list[str], current: str) -> None:
         super().__init__()

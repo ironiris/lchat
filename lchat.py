@@ -160,25 +160,33 @@ def wrap_for_terminal(text: str, max_width: int) -> list[str]:
 
 
 def wrap_markdown_bold(text: str, max_width: int) -> list[list[tuple[str, bool]]]:
-    """Wrap text while removing paired ** markers and preserving bold spans."""
+    """Wrap text while removing paired * runs and preserving bold spans."""
     max_width = max(1, max_width)
     text = text.replace("\r\n", "\n").replace("\r", "\n")
     styled: list[tuple[str, bool]] = []
     position = 0
     while position < len(text):
-        opening = text.find("**", position)
+        opening = text.find("*", position)
         if opening < 0:
             styled.append((text[position:], False))
             break
-        closing = text.find("**", opening + 2)
-        if closing < 0:
+        run_end = opening
+        while run_end < len(text) and text[run_end] == "*":
+            run_end += 1
+        closing = run_end
+        while closing < len(text) and text[closing] != "*":
+            closing += 1
+        if closing >= len(text):
             styled.append((text[position:], False))
             break
+        closing_end = closing
+        while closing_end < len(text) and text[closing_end] == "*":
+            closing_end += 1
         if opening > position:
             styled.append((text[position:opening], False))
-        if closing > opening + 2:
-            styled.append((text[opening + 2:closing], True))
-        position = closing + 2
+        if closing > run_end:
+            styled.append((text[run_end:closing], True))
+        position = closing_end
 
     paragraphs: list[list[tuple[str, bool]]] = [[]]
     for segment, bold in styled:
@@ -484,7 +492,7 @@ def wrap_assistant_markdown(text: str, max_width: int) -> list[tuple[list[tuple[
 
         title = markdown_heading_text(paragraph)
         if title is None:
-            if "**" not in paragraph:
+            if "*" not in paragraph:
                 rendered.extend(([(line, False)], "body") for line in wrap_for_terminal(paragraph, max_width))
             else:
                 rendered.extend((line, "body") for line in wrap_markdown_bold(paragraph, max_width))
