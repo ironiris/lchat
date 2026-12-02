@@ -13,10 +13,33 @@ SYMBOLS = {
     "le": "≤", "leq": "≤", "ge": "≥", "geq": "≥", "neq": "≠", "ll": "≪", "gg": "≫",
     "approx": "≈", "equiv": "≡", "propto": "∝", "sim": "∼",
     "infty": "∞", "pi": "π", "alpha": "α", "beta": "β", "gamma": "γ",
-    "delta": "δ", "Delta": "Δ", "theta": "θ", "lambda": "λ", "mu": "μ", "Omega": "Ω",
-    "sigma": "σ", "tau": "τ", "omega": "ω", "phi": "φ", "epsilon": "ε", "sum": "∑",
-    "int": "∫", "in": "∈", "to": "→", "rightarrow": "→", "ldots": "…",
-    "sin": "sin", "cos": "cos", "tan": "tan", "log": "log", "ln": "ln",
+    "delta": "δ", "Delta": "Δ", "eta": "η", "theta": "θ", "lambda": "λ", "Lambda": "Λ", "mu": "μ", "nu": "ν", "Omega": "Ω",
+    "sigma": "σ", "tau": "τ", "omega": "ω", "phi": "φ", "Phi": "Φ", "epsilon": "ε", "sum": "∑",
+    "int": "∫", "in": "∈", "to": "→", "rightarrow": "→", "uparrow": "↑", "Rightarrow": "⇒", "implies": "⇒", "ldots": "…", "cdots": "⋯", "checkmark": "✓",
+    "sin": "sin", "cos": "cos", "tan": "tan", "log": "log", "ln": "ln", "max": "max",
+    # Greek letters and common variants.
+    "varepsilon": "ε", "zeta": "ζ", "vartheta": "ϑ", "iota": "ι", "kappa": "κ",
+    "xi": "ξ", "omicron": "ο", "rho": "ρ", "varrho": "ϱ", "varsigma": "ς",
+    "upsilon": "υ", "varphi": "ϕ", "chi": "χ", "psi": "ψ",
+    "Gamma": "Γ", "Theta": "Θ", "Xi": "Ξ", "Pi": "Π", "Sigma": "Σ",
+    "Upsilon": "Υ", "Psi": "Ψ",
+    # Relations, operators, calculus, sets, logic and arrows.
+    "ne": "≠", "leqslant": "≤", "geqslant": "≥", "simeq": "≃", "cong": "≅",
+    "asymp": "≍", "notin": "∉", "ni": "∋", "subset": "⊂", "supset": "⊃",
+    "subseteq": "⊆", "supseteq": "⊇", "nsubseteq": "⊈",
+    "cup": "∪", "cap": "∩", "setminus": "∖", "emptyset": "∅", "varnothing": "∅",
+    "forall": "∀", "exists": "∃", "nexists": "∄", "neg": "¬", "land": "∧", "lor": "∨",
+    "partial": "∂", "nabla": "∇", "prod": "∏", "coprod": "∐", "oint": "∮",
+    "iint": "∬", "iiint": "∭", "perp": "⊥", "parallel": "∥", "angle": "∠",
+    "degree": "°", "circ": "∘", "bullet": "•", "ast": "∗", "star": "⋆",
+    "oplus": "⊕", "otimes": "⊗", "hbar": "ℏ", "ell": "ℓ", "Re": "ℜ", "Im": "ℑ",
+    "leftarrow": "←", "leftrightarrow": "↔", "Leftarrow": "⇐", "Leftrightarrow": "⇔",
+    "iff": "⇔", "downarrow": "↓", "mapsto": "↦", "longrightarrow": "⟶",
+    "vdots": "⋮", "ddots": "⋱", "dots": "…", "prime": "′",
+    "min": "min", "lim": "lim", "limsup": "lim sup", "liminf": "lim inf",
+    "exp": "exp", "arcsin": "arcsin", "arccos": "arccos", "arctan": "arctan",
+    "sinh": "sinh", "cosh": "cosh", "tanh": "tanh", "det": "det", "gcd": "gcd",
+    "deg": "deg", "dim": "dim", "ker": "ker", "arg": "arg", "inf": "inf", "sup": "sup",
 }
 SUPERSCRIPT = str.maketrans("0123456789+-=()in", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ⁱⁿ")
 SUBSCRIPT = str.maketrans("0123456789+-=()aehijklmnoprstuvx", "₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎ₐₑₕᵢⱼₖₗₘₙₒₚᵣₛₜᵤᵥₓ")
@@ -47,6 +70,8 @@ def group(source: str, pos: int) -> tuple[str, int] | None:
 
 def unicode_math(source: str) -> str:
     """Convert common TeX commands, nested groups, roots and fractions."""
+    source = re.sub(r"⁽\\⁾(mu|nu)(?![a-zA-Z])", lambda m: "^" + SYMBOLS[m.group(1)], source)
+    source = re.sub(r"₍\\₎(mu|nu)(?![a-zA-Z])", lambda m: "_" + SYMBOLS[m.group(1)], source)
     out: list[str] = []
     i = 0
     while i < len(source):
@@ -66,6 +91,26 @@ def unicode_math(source: str) -> str:
                     out.append(f"({unicode_math(numerator[0])})/({unicode_math(denominator[0])})")
                     i = denominator[1]
                     continue
+            elif command == "underbrace":
+                argument = group(source, end)
+                if argument:
+                    out.append(unicode_math(argument[0]) + "⏟")
+                    i = argument[1]
+                    continue
+            elif command in ("vec", "hat", "widehat", "bar", "overline", "dot", "ddot", "tilde", "widetilde"):
+                argument = group(source, end)
+                if argument:
+                    value = unicode_math(argument[0])
+                    mark = {"vec": "⃗", "hat": "̂", "widehat": "̂", "bar": "̄", "overline": "̄",
+                            "dot": "̇", "ddot": "̈", "tilde": "̃", "widetilde": "̃"}[command]
+                    # Mark every character for a multi-character overline; other
+                    # accents use a parenthesized base so their scope is visible.
+                    if command == "overline" and len(value) > 1:
+                        out.append("".join(c + mark for c in value))
+                    else:
+                        out.append((value if len(value) == 1 else "(" + value + ")") + mark)
+                    i = argument[1]
+                    continue
             elif command == "sqrt":
                 index = ""
                 if end < len(source) and source[end] == "[":
@@ -79,18 +124,34 @@ def unicode_math(source: str) -> str:
                     out.append(("√" if not index else index + "√") + (value if len(value) == 1 else f"({value})"))
                     i = radicand[1]
                     continue
-            elif command in ("text", "mathrm", "mathbf", "mathit", "operatorname", "boxed"):
+            elif command == "mathbb":
                 argument = group(source, end)
+                if argument and argument[0] in ("N", "Z", "Q", "R", "C", "P"):
+                    out.append({"N": "ℕ", "Z": "ℤ", "Q": "ℚ", "R": "ℝ", "C": "ℂ", "P": "ℙ"}[argument[0]])
+                    i = argument[1]
+                    continue
+            elif command in ("text", "textrm", "textbf", "textit", "mathrm", "mathbf", "mathit", "mathsf", "mathtt", "operatorname", "boxed"):
+                argument = group(source, end)
+                # TeX also permits a single unbraced token, e.g. \mathrm m.
+                if argument is None and command in ("mathrm", "mathbf", "mathit", "mathsf", "mathtt"):
+                    pos = end
+                    while pos < len(source) and source[pos].isspace():
+                        pos += 1
+                    if pos < len(source) and source[pos] not in "{}\\":
+                        argument = (source[pos], pos + 1)
                 if argument:
                     out.append(unicode_math(argument[0]))
                     i = argument[1]
                     continue
             if command in SYMBOLS:
                 out.append(SYMBOLS[command])
-            elif command in ("left", "right", "displaystyle"):
+            elif command in ("left", "right", "middle"):
+                if end < len(source) and source[end] == ".":
+                    end += 1  # Invisible delimiter, not a literal period.
+            elif command in ("displaystyle", "textstyle", "scriptstyle", "limits", "nolimits", "!"):
                 pass
-            elif command in (",", ";", " ", "quad", "qquad"):
-                out.append(" ")
+            elif command in (",", ";", ":", " ", "quad", "qquad", "enspace"):
+                out.append("  " if command == "qquad" else " ")
             elif command in ("{", "}", "_", "%", "$", "#"):
                 out.append(command)
             else:
@@ -104,6 +165,12 @@ def unicode_math(source: str) -> str:
             argument = group(source, i + 1)
             if argument:
                 value, end = argument
+            elif i + 1 < len(source) and source[i + 1] == "\\":
+                command = re.match(r"\\[a-zA-Z]+", source[i + 1:])
+                if command:
+                    value, end = command.group(), i + 1 + len(command.group())
+                else:
+                    value, end = source[i + 1], i + 2
             elif i + 1 < len(source) and source[i + 1] == "(" and ")" in source[i + 2:]:
                 end = source.index(")", i + 2) + 1
                 value = source[i + 2:end - 1]
@@ -117,7 +184,12 @@ def unicode_math(source: str) -> str:
             table = SUPERSCRIPT if char == "^" else SUBSCRIPT
             translated = value.translate(table)
             # Do not silently lose unsupported superscripts/subscripts.
-            out.append(translated if all(a != b for a, b in zip(value, translated)) else ("⁽" + value + "⁾" if char == "^" else "₍" + value + "₎"))
+            if all(a != b for a, b in zip(value, translated)):
+                out.append(translated)
+            elif any("GREEK" in unicodedata.name(c, "") for c in value):
+                out.append(char + (value if len(value) == 1 else "(" + value + ")"))
+            else:
+                out.append("⁽" + value + "⁾" if char == "^" else "₍" + value + "₎")
             i = end
         elif char == "{":
             argument = group(source, i)
@@ -143,10 +215,23 @@ def display_math(source: str) -> str:
     source = source.strip()
     if source.startswith(r"\boxed"):
         argument = group(source, len(r"\boxed"))
-        if argument and not source[argument[1]:].strip():
+        if argument:
             lines = display_math(argument[0]).splitlines() or [""]
             width = max(map(cell_width, lines))
-            return "\n".join(["┌" + "─" * (width + 2) + "┐", *["│ " + line + " " * (width - cell_width(line)) + " │" for line in lines], "└" + "─" * (width + 2) + "┘"])
+            boxed = ["┌" + "─" * (width + 2) + "┐", *["│ " + line + " " * (width - cell_width(line)) + " │" for line in lines], "└" + "─" * (width + 2) + "┘"]
+            suffix = source[argument[1]:].strip()
+            if suffix:
+                boxed[len(boxed) // 2] += " " + unicode_math(suffix)
+            return "\n".join(boxed)
+    # Multiple fractions are clearer and more consistent on one baseline.
+    # Count nested fractions too, but ignore incomplete streaming input.
+    fractions = 0
+    for token in re.finditer(r"(?<!\\)\\(?:frac|dfrac|tfrac)(?![a-zA-Z])", source):
+        numerator = group(source, token.end())
+        if numerator and group(source, numerator[1]):
+            fractions += 1
+    if fractions > 1:
+        return unicode_math(source)
     # A fraction inside a root or another group must stay inside that group.
     depth = 0
     match = None
@@ -185,6 +270,9 @@ PARTS = re.compile(
     r"|(?P<display>\\\[.*?\\\]|\$\$.*?\$\$)"
     r"|(?P<inline>\\\(.*?\\\)|(?<![\\\$])\$(?![\s\$])[^\n$]*?(?<![\s\\])\$(?![\d\$]))"
     r"|(?P<boxed>(?<!\\)\\boxed\s*\{)"
+    r"|(?P<group_command>(?<!\\)\\(?:vec|underbrace|hat|widehat|bar|overline|dot|ddot|tilde|widetilde|mathbb|sqrt|frac|dfrac|tfrac)\s*\{)"
+    r"|(?P<broken_index>(?:⁽\\⁾|₍\\₎)(?:mu|nu)(?![a-zA-Z]))"
+    r"|(?P<greek_index>⁽[α-ωΑ-Ω]+⁾|₍[α-ωΑ-Ω]+₎)"
     # Only replace known commands outside delimiters; unknown commands and
     # ordinary Markdown remain untouched.
     r"|(?P<raw_command>(?<!\\)\\(?:" + "|".join(sorted(SYMBOLS, key=len, reverse=True)) + r")(?![a-zA-Z]))"
@@ -216,10 +304,31 @@ def render_math_in_markdown(text: str) -> str:
         elif match.group("boxed") is not None:
             argument = group(text, match.start() + len(r"\boxed"))
             if argument is None:
-                output.append(raw)
+                output.append(text[match.start():])
+                position = len(text)
+                break
             else:
                 position = argument[1]
                 output.append(math_code_block(text[match.start():position]))
+        elif match.group("group_command") is not None:
+            command_end = text.index("{", match.start())
+            argument = group(text, command_end)
+            if argument is None:
+                output.append(raw)
+            else:
+                position = argument[1]
+                command = text[match.start() + 1:command_end].strip()
+                if command in ("frac", "dfrac", "tfrac"):
+                    denominator = group(text, position)
+                    if denominator:
+                        position = denominator[1]
+                output.append(unicode_math(text[match.start():position]))
+        elif match.group("broken_index") is not None:
+            symbol = SYMBOLS[raw[3:]]
+            output.append(("^" + symbol) if raw[0] == "⁽" else (r"\_" + symbol))
+        elif match.group("greek_index") is not None:
+            value = raw[1:-1]
+            output.append(("^" if raw[0] == "⁽" else r"\_") + (value if len(value) == 1 else "(" + value + ")"))
         elif match.group("display") is not None:
             output.append(math_code_block(raw[2:-2]))
         elif match.group("raw_command") is not None:

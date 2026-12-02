@@ -28,7 +28,7 @@ except ImportError:
     readline = None
 
 
-__version__ = "0.3.0"
+__version__ = "0.3.1"
 DEFAULT_CONFIG_PATH = Path(os.getenv("XDG_CONFIG_HOME", Path.home() / ".config")) / "lchat" / "config.json"
 DEFAULT_SETTINGS: dict[str, Any] = {
     "endpoint": "http://localhost:8070/v1",
@@ -303,13 +303,17 @@ def render_latex_math(source: str, max_width: int) -> list[str]:
             r"\mu": "μ", r"\sigma": "σ", r"\tau": "τ", r"\omega": "ω",
             r"\propto": "∝", r"\approx": "≈", r"\simeq": "≃", r"\sim": "∼",
             r"\neq": "≠", r"\leq": "≤", r"\geq": "≥", r"\equiv": "≡",
-            r"\times": "×", r"\cdot": "·",
+            r"\times": "×", r"\cdot": "·", r"\Phi": "Φ",
+            r"\uparrow": "↑", r"\Rightarrow": "⇒", r"\max": "max",
+            r"\nu": "ν", r"\eta": "η", r"\Lambda": "Λ", r"\cdots": "⋯", r"\checkmark": "✓", r"\implies": "⇒",
             r"\,": " ", r"\left": "", r"\right": "",
         }
 
         def convert_symbols(text: str) -> str:
+            text = re.sub(r"\\vec\s*\{([^{}]+)\}", lambda match: match.group(1) + "⃗", text)
+            text = re.sub(r"\\underbrace\s*\{([^{}]+)\}", lambda match: match.group(1) + "⏟", text)
             for command, symbol in replacements.items():
-                text = text.replace(command, symbol)
+                text = re.sub(re.escape(command) + (r"(?![a-zA-Z])" if command[-1].isalpha() else ""), lambda match: symbol, text)
             superscripts = str.maketrans("0123456789+-=()", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾")
             subscripts = str.maketrans("0123456789+-=()", "₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎")
             text = re.sub(

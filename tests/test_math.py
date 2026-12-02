@@ -46,6 +46,15 @@ class MathTests(unittest.TestCase):
         self.assertIn('√(b² - 4ac)', render_math_in_markdown(r'\(' + formula + r'\)'))
         self.assertEqual(render_math_in_markdown(r'\boxed{x = \frac{1}{2}'), r'\boxed{x = \frac{1}{2}')
 
+    def test_boxed_formula_with_suffix(self):
+        source = r'\boxed{\alpha = \frac{1}{\sqrt{1 - v^2/c^2}}} \equiv \gamma'
+        result = display_math(source)
+        self.assertIn('┌', result)
+        self.assertIn('┘', result)
+        self.assertIn('≡ γ', result)
+        self.assertIn('√(1 - v²/c²)', result)
+        self.assertIn('≡ γ', render_math_in_markdown('$$' + source + '$$'))
+
     def test_common_delimiters_and_inline(self):
         for source in (r'\[x=\frac{1}{\sqrt{x}}\]', '$$x=\\frac{1}{\\sqrt{x}}$$', '\\[\nx=\\frac{1}{\\sqrt{x}}\n\\]'):
             result = render_math_in_markdown(source)
@@ -70,6 +79,75 @@ class MathTests(unittest.TestCase):
         self.assertEqual(render_math_in_markdown('$' + source + '$'), expected)
         self.assertEqual(render_math_in_markdown('`' + source + '`'), '`' + source + '`')
         self.assertEqual(render_math_in_markdown(r'\taurus'), r'\taurus')
+
+    def test_photoelectric_symbols(self):
+        source = r'K₍\max₎ = hf - \Phi; 세기 \uparrow \Rightarrow 광전류 \uparrow'
+        expected = 'K₍max₎ = hf - Φ; 세기 ↑ ⇒ 광전류 ↑'
+        self.assertEqual(render_math_in_markdown(source), expected)
+        self.assertEqual(render_math_in_markdown(r'\(K_{\max} = hf - \Phi\)'), 'Kₘₐₓ = hf - Φ')
+        self.assertEqual(render_math_in_markdown(r'`\Phi \uparrow`'), r'`\Phi \uparrow`')
+        self.assertEqual(render_math_in_markdown(r'\maximum \PhiExtra'), r'\maximum \PhiExtra')
+
+    def test_relativity_symbols_and_vectors(self):
+        source = r'\vec{p} = γ m\vec{v}; \cdots \checkmark G₍μ\nu₎ + \Lambda'
+        expected = 'p⃗ = γ mv⃗; ⋯ ✓ G₍μν₎ + Λ'
+        self.assertEqual(render_math_in_markdown(source), expected)
+        self.assertEqual(render_math_in_markdown(r'\(\vec{p} + \nu\)'), 'p⃗ + ν')
+        self.assertEqual(render_math_in_markdown(r'`\vec{p} \nu`'), r'`\vec{p} \nu`')
+        self.assertEqual(render_math_in_markdown(r'\vec{p'), r'\vec{p')
+        self.assertEqual(render_math_in_markdown(r'\numerator'), r'\numerator')
+
+    def test_underbrace(self):
+        source = r"x' = γ(x₂ - x₁) - γ v \underbrace{(t_2 - t_1)}₌₀ = γ Δ x"
+        self.assertEqual(render_math_in_markdown(source), "x' = γ(x₂ - x₁) - γ v (t₂ - t₁)⏟₌₀ = γ Δ x")
+        self.assertEqual(render_math_in_markdown(r'\(\underbrace{x}_{0}\)'), 'x⏟₀')
+        self.assertEqual(render_math_in_markdown(r'`\underbrace{x}`'), r'`\underbrace{x}`')
+        self.assertEqual(render_math_in_markdown(r'\underbrace{x'), r'\underbrace{x')
+
+    def test_four_vector_indices_and_implication(self):
+        source = r'p = 0 \implies E = mc²; p⁽\⁾mu p₍\₎mu'
+        expected = r'p = 0 ⇒ E = mc²; p^μ p\_μ'
+        self.assertEqual(render_math_in_markdown(source), expected)
+        self.assertEqual(render_math_in_markdown('$' + source + '$'), expected)
+        self.assertEqual(render_math_in_markdown('`' + source + '`'), '`' + source + '`')
+        self.assertEqual(render_math_in_markdown(r'p⁽\⁾muon'), r'p⁽\⁾muon')
+        self.assertEqual(unicode_math(r'P^\mu = m_0 dx^\mu/d\tau'), 'P^μ = m₀ dx^μ/dτ')
+        self.assertEqual(render_math_in_markdown(r'\(p_\mu p^\mu\)'), r'p\_μ p^μ')
+
+    def test_minkowski_metric(self):
+        source = r'\eta₍μν₎ dx⁽\⁾mu dx⁽\⁾nu'
+        self.assertEqual(render_math_in_markdown(source), r'η\_(μν) dx^μ dx^ν')
+        self.assertEqual(render_math_in_markdown(r'\(\eta_{\mu\nu}\)'), r'η\_(μν)')
+        self.assertEqual(render_math_in_markdown(r'`\eta` \etalon'), r'`\eta` \etalon')
+
+    def test_broader_latex_math_subset(self):
+        cases = {
+            r'\(\partial_t \psi = -i\hbar\nabla^2\psi\)': '∂ₜ ψ = -iℏ∇²ψ',
+            r'\(x \in \mathbb{R},\ \forall x \geq 0\)': 'x ∈ ℝ, ∀ x ≥ 0',
+            r'\(A \subseteq B \iff A \cap B = A\)': 'A ⊆ B ⇔ A ∩ B = A',
+            r'\(\hat{x} + \dot{x} + \bar{x}\)': 'x̂ + ẋ + x̄',
+            r'\(\left. x \right|_{0}^{1}\)': ' x |₀¹',
+            r'\frac{a}{b} + \sqrt{x} + \mathbb{R}': '(a)/(b) + √x + ℝ',
+        }
+        for source, expected in cases.items():
+            with self.subTest(source=source):
+                self.assertEqual(render_math_in_markdown(source), expected)
+        self.assertEqual(unicode_math(r'\mathbb{F}'), r'\mathbb{F}')
+        self.assertEqual(render_math_in_markdown(r'`\hat{x} \mathbb{R}`'), r'`\hat{x} \mathbb{R}`')
+
+    def test_multiple_fractions_use_one_line(self):
+        source = r'\frac{a}{b} + \frac{c}{d}'
+        self.assertEqual(display_math(source), '(a)/(b) + (c)/(d)')
+        self.assertEqual(display_math(r'\frac{1}{\frac{a}{b}}'), '(1)/((a)/(b))')
+        self.assertIn('(a)/(b) + (c)/(d)', display_math(r'\boxed{' + source + '}'))
+        self.assertIn('─', display_math(r'\frac{a}{b}'))
+
+    def test_unbraced_math_font_in_subscripts(self):
+        self.assertEqual(unicode_math(r'S_{\mathrm m} + S_{\mathrm g}'), 'Sₘ + S₍g₎')
+        self.assertEqual(unicode_math(r'S_{\mathrm{m}}'), 'Sₘ')
+        self.assertEqual(unicode_math(r'\mathrm'), r'\mathrm')
+        self.assertEqual(unicode_math(r'\mathrm{incomplete'), r'\mathrm{incomplete')
+        self.assertNotIn(r'\mathrm', display_math(r'\frac{c^3}{16\pi G} + S_{\mathrm m}'))
 
     def test_code_and_unknown_commands_are_preserved(self):
         code = '```python\nprice = "$x$"\n```\n`$x$`'
