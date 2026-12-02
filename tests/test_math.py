@@ -63,6 +63,14 @@ class MathTests(unittest.TestCase):
         self.assertEqual(render_math_in_markdown(r'`\cos²θ` 와 \cos²θ'), '`\\cos²θ` 와 cos²θ')
         self.assertEqual(render_math_in_markdown(r'\cosmic \unknown \\cos'), r'\cosmic \unknown \\cos')
 
+    def test_tau_in_physics_expression(self):
+        source = r'I₍sc₎ = q · G · \tau · A'
+        expected = 'I₍sc₎ = q · G · τ · A'
+        self.assertEqual(render_math_in_markdown(source), expected)
+        self.assertEqual(render_math_in_markdown('$' + source + '$'), expected)
+        self.assertEqual(render_math_in_markdown('`' + source + '`'), '`' + source + '`')
+        self.assertEqual(render_math_in_markdown(r'\taurus'), r'\taurus')
+
     def test_code_and_unknown_commands_are_preserved(self):
         code = '```python\nprice = "$x$"\n```\n`$x$`'
         self.assertEqual(render_math_in_markdown(code), code)

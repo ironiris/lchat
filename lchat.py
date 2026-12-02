@@ -300,7 +300,7 @@ def render_latex_math(source: str, max_width: int) -> list[str]:
         replacements = {
             r"\lambda": "λ", r"\alpha": "α", r"\beta": "β",
             r"\gamma": "γ", r"\pi": "π", r"\theta": "θ",
-            r"\mu": "μ", r"\sigma": "σ", r"\omega": "ω",
+            r"\mu": "μ", r"\sigma": "σ", r"\tau": "τ", r"\omega": "ω",
             r"\propto": "∝", r"\approx": "≈", r"\simeq": "≃", r"\sim": "∼",
             r"\neq": "≠", r"\leq": "≤", r"\geq": "≥", r"\equiv": "≡",
             r"\times": "×", r"\cdot": "·",

@@ -14,7 +14,7 @@ SYMBOLS = {
     "approx": "≈", "equiv": "≡", "propto": "∝", "sim": "∼",
     "infty": "∞", "pi": "π", "alpha": "α", "beta": "β", "gamma": "γ",
     "delta": "δ", "Delta": "Δ", "theta": "θ", "lambda": "λ", "mu": "μ", "Omega": "Ω",
-    "sigma": "σ", "omega": "ω", "phi": "φ", "epsilon": "ε", "sum": "∑",
+    "sigma": "σ", "tau": "τ", "omega": "ω", "phi": "φ", "epsilon": "ε", "sum": "∑",
     "int": "∫", "in": "∈", "to": "→", "rightarrow": "→", "ldots": "…",
     "sin": "sin", "cos": "cos", "tan": "tan", "log": "log", "ln": "ln",
 }
