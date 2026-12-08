@@ -145,6 +145,13 @@ class MathTests(unittest.TestCase):
                          r'`\xrightarrow[ [x] ] \tag{$\ast$}`')
         self.assertEqual(unicode_math(r'\xrightarrow[unfinished'), r'\xrightarrow[unfinished')
 
+    def test_legacy_roman_diag(self):
+        source = r'ds²=-c²dt²+a²(t)dΣₖ² + T^μ_ν=\rm diag(-ρ c²,p,p,p):'
+        self.assertEqual(render_math_in_markdown(source), r'ds²=-c²dt²+a²(t)dΣₖ² + T^μ\_ν=diag(-ρ c²,p,p,p):')
+        self.assertEqual(unicode_math(r'T^\mu_\nu=\rm diag(-\rho c^2,p,p,p)'), 'T^μ_ν=diag(-ρ c²,p,p,p)')
+        self.assertEqual(render_math_in_markdown(r'`\rm diag`'), r'`\rm diag`')
+        self.assertEqual(render_math_in_markdown(r'\rms'), r'\rms')
+
     def test_underbrace(self):
         source = r"x' = γ(x₂ - x₁) - γ v \underbrace{(t_2 - t_1)}₌₀ = γ Δ x"
         self.assertEqual(render_math_in_markdown(source), "x' = γ(x₂ - x₁) - γ v (t₂ - t₁)⏟₌₀ = γ Δ x")

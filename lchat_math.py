@@ -284,6 +284,9 @@ def unicode_math(source: str) -> str:
             elif command in ("left", "right", "middle", "big", "Big", "bigg", "Bigg", "bigl", "bigr", "Bigl", "Bigr", "biggl", "biggr", "Biggl", "Biggr"):
                 if end < len(source) and source[end] == ".":
                     end += 1  # Invisible delimiter, not a literal period.
+            elif command == "rm":
+                while end < len(source) and source[end].isspace():
+                    end += 1
             elif command in ("displaystyle", "textstyle", "scriptstyle", "limits", "nolimits", "!"):
                 pass
             elif command in (",", ";", ":", " ", "quad", "qquad", "enspace"):
@@ -413,6 +416,7 @@ PARTS = re.compile(
     r"|(?P<raw_arrow>(?<!\\)\\(?:xrightarrow|xleftarrow)(?![a-zA-Z]))"
     r"|(?P<raw_tag>(?<!\\)\\tag(?![a-zA-Z]))"
     r"|(?P<raw_rm_subscript>₍\\(?:rm|mathrm)\s+[^₎]+₎)"
+    r"|(?P<raw_rm>(?<!\\)\\rm(?=\s)\s+)"
     r"|(?P<raw_annotation>(?<!\\)\\(?:overset|stackrel|underset)(?![a-zA-Z]))"
     r"|(?P<raw_atom>(?<!\\)\\(?:tfrac|dfrac|frac|widehat|widetilde|overline|vec|hat|bar|dot|ddot|tilde|mathcal)(?![a-zA-Z]))"
     r"|(?P<group_command>(?<!\\)\\(?:vec|underbrace|hat|widehat|bar|overline|dot|ddot|tilde|widetilde|mathbb|sqrt|frac|dfrac|tfrac)\s*\{)"
@@ -478,6 +482,8 @@ def render_math_in_markdown(text: str) -> str:
         elif match.group("raw_rm_subscript") is not None:
             value = re.sub(r"^₍\\(?:rm|mathrm)\s+", "", raw)[:-1]
             output.append(r"\_(" + value + ")")
+        elif match.group("raw_rm") is not None:
+            pass
         elif match.group("raw_annotation") is not None:
             label = group(text, position)
             base = math_token(text, label[1]) if label else None
