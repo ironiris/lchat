@@ -132,6 +132,19 @@ class MathTests(unittest.TestCase):
         self.assertEqual(render_math_in_markdown(r'`\overset{!}= a⁽-1/2⁾`'), r'`\overset{!}= a⁽-1/2⁾`')
         self.assertEqual(unicode_math(r'\overset{!}'), r'\overset{!}')
 
+    def test_annotated_arrows_tags_and_legacy_roman_subscripts(self):
+        self.assertEqual(render_math_in_markdown(r'g_(μν) \xrightarrow[ ∇ g=0, T=0 ] Γ'),
+                         r'g\_(μν) ⟶ [below: ∇ g=0, T=0] Γ')
+        self.assertEqual(render_math_in_markdown(r'\xrightarrow[ [∇,∇] ] R'), '⟶ [below: [∇,∇]] R')
+        self.assertEqual(unicode_math(r'\xrightarrow[below]{above}'), '⟶ [above: above] [below: below]')
+        self.assertEqual(render_math_in_markdown(r'\therefore ∇_λ R_(μν)=0 \tag{$\ast$}'),
+                         r'∴ ∇\_λ R\_(μν)=0 (∗)')
+        self.assertEqual(render_math_in_markdown(r'S₍\rm particle₎ + S₍\rm m₎'), r'S\_(particle) + S\_(m)')
+        self.assertEqual(unicode_math(r'S₍\rm m₎'), 'Sₘ')
+        self.assertEqual(render_math_in_markdown(r'`\xrightarrow[ [x] ] \tag{$\ast$}`'),
+                         r'`\xrightarrow[ [x] ] \tag{$\ast$}`')
+        self.assertEqual(unicode_math(r'\xrightarrow[unfinished'), r'\xrightarrow[unfinished')
+
     def test_underbrace(self):
         source = r"x' = γ(x₂ - x₁) - γ v \underbrace{(t_2 - t_1)}₌₀ = γ Δ x"
         self.assertEqual(render_math_in_markdown(source), "x' = γ(x₂ - x₁) - γ v (t₂ - t₁)⏟₌₀ = γ Δ x")

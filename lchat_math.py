@@ -28,7 +28,7 @@ SYMBOLS = {
     "asymp": "≍", "notin": "∉", "ni": "∋", "subset": "⊂", "supset": "⊃",
     "subseteq": "⊆", "supseteq": "⊇", "nsubseteq": "⊈",
     "cup": "∪", "cap": "∩", "setminus": "∖", "emptyset": "∅", "varnothing": "∅",
-    "forall": "∀", "exists": "∃", "nexists": "∄", "neg": "¬", "land": "∧", "lor": "∨",
+    "forall": "∀", "exists": "∃", "nexists": "∄", "neg": "¬", "land": "∧", "lor": "∨", "therefore": "∴", "because": "∵",
     "partial": "∂", "nabla": "∇", "Box": "□", "square": "□", "prod": "∏", "coprod": "∐", "oint": "∮",
     "iint": "∬", "iiint": "∭", "perp": "⊥", "parallel": "∥", "angle": "∠",
     "degree": "°", "circ": "∘", "bullet": "•", "ast": "∗", "star": "⋆",
@@ -67,6 +67,51 @@ def group(source: str, pos: int) -> tuple[str, int] | None:
                 return source[start:pos], pos + 1
         pos += 1
     return None
+
+
+def bracket_group(source: str, pos: int) -> tuple[str, int] | None:
+    """Read nested square brackets in optional arrow labels."""
+    while pos < len(source) and source[pos].isspace():
+        pos += 1
+    if pos >= len(source) or source[pos] != "[":
+        return None
+    start, depth = pos + 1, 1
+    pos += 1
+    while pos < len(source):
+        if source[pos] == "\\" and pos + 1 < len(source):
+            pos += 2
+            continue
+        if source[pos] == "[":
+            depth += 1
+        elif source[pos] == "]":
+            depth -= 1
+            if depth == 0:
+                return source[start:pos], pos + 1
+        pos += 1
+    return None
+
+
+def annotated_arrow(source: str, pos: int, command: str) -> tuple[str, int] | None:
+    cursor = pos
+    while cursor < len(source) and source[cursor].isspace():
+        cursor += 1
+    below = None
+    if cursor < len(source) and source[cursor] == "[":
+        below = bracket_group(source, cursor)
+        if below is None:
+            return None
+        cursor = below[1]
+    above = group(source, cursor)
+    if above:
+        cursor = above[1]
+    elif below is None:
+        return None
+    arrow = "⟶" if command == "xrightarrow" else "⟵"
+    if above:
+        arrow += " [above: " + unicode_math(above[0]).strip() + "]"
+    if below:
+        arrow += " [below: " + unicode_math(below[0]).strip() + "]"
+    return arrow, cursor
 
 
 def math_token(source: str, pos: int) -> tuple[str, int] | None:
@@ -119,6 +164,7 @@ def bold_math(value: str) -> str:
 
 def unicode_math(source: str) -> str:
     """Convert common TeX commands, nested groups, roots and fractions."""
+    source = re.sub(r"₍\\(?:rm|mathrm)\s+([^₎]+)₎", lambda m: "_(" + m.group(1) + ")", source)
     source = re.sub(r"⁽\\⁾(mu|nu)(?![a-zA-Z])", lambda m: "^" + SYMBOLS[m.group(1)], source)
     source = re.sub(r"₍\\₎(mu|nu)(?![a-zA-Z])", lambda m: "_" + SYMBOLS[m.group(1)], source)
     out: list[str] = []
@@ -133,7 +179,19 @@ def unicode_math(source: str) -> str:
                 continue
             command = match.group(1)
             end = i + len(match.group(0))
-            if command == "begin":
+            if command in ("xrightarrow", "xleftarrow"):
+                arrow = annotated_arrow(source, end, command)
+                if arrow:
+                    out.append(arrow[0])
+                    i = arrow[1]
+                    continue
+            elif command == "tag":
+                argument = group(source, end)
+                if argument:
+                    out.append("(" + unicode_math(argument[0].strip().strip("$")).strip() + ")")
+                    i = argument[1]
+                    continue
+            elif command == "begin":
                 environment = group(source, end)
                 if environment and environment[0] in ("matrix", "pmatrix", "bmatrix", "Bmatrix", "vmatrix", "Vmatrix"):
                     name, start = environment
@@ -352,6 +410,9 @@ PARTS = re.compile(
     r"|(?P<raw_style>(?<!\\)\\(?:boldsymbol|bm)(?![a-zA-Z])\s*(?:\{|[^\s{}\\]))"
     r"|(?P<raw_size>(?<!\\)\\(?:biggl|biggr|Biggl|Biggr|bigg|Bigg|bigl|bigr|Bigl|Bigr|big|Big)(?![a-zA-Z]))"
     r"|(?P<boxed>(?<!\\)\\boxed\s*\{)"
+    r"|(?P<raw_arrow>(?<!\\)\\(?:xrightarrow|xleftarrow)(?![a-zA-Z]))"
+    r"|(?P<raw_tag>(?<!\\)\\tag(?![a-zA-Z]))"
+    r"|(?P<raw_rm_subscript>₍\\(?:rm|mathrm)\s+[^₎]+₎)"
     r"|(?P<raw_annotation>(?<!\\)\\(?:overset|stackrel|underset)(?![a-zA-Z]))"
     r"|(?P<raw_atom>(?<!\\)\\(?:tfrac|dfrac|frac|widehat|widetilde|overline|vec|hat|bar|dot|ddot|tilde|mathcal)(?![a-zA-Z]))"
     r"|(?P<group_command>(?<!\\)\\(?:vec|underbrace|hat|widehat|bar|overline|dot|ddot|tilde|widetilde|mathbb|sqrt|frac|dfrac|tfrac)\s*\{)"
@@ -362,7 +423,7 @@ PARTS = re.compile(
     # Only replace known commands outside delimiters; unknown commands and
     # ordinary Markdown remain untouched.
     r"|(?P<raw_command>(?<!\\)\\(?:" + "|".join(sorted(SYMBOLS, key=len, reverse=True)) + r")(?![a-zA-Z]))"
-    r"|(?P<raw_greek_subscript>(?<=[a-zA-Zα-ωΑ-Ω∂])_(?:[α-ωΑ-Ω]|\([α-ωΑ-Ω]+\)))"
+    r"|(?P<raw_greek_subscript>(?<=[a-zA-Zα-ωΑ-Ω∂∇])_(?:[α-ωΑ-Ω]|\([α-ωΑ-Ω]+\)))"
     r"|(?P<raw_subscript>(?<=[a-zA-Zα-ωΑ-Ω])_\([a-zA-Z0-9+\-=]+\))",
     re.MULTILINE | re.DOTALL,
 )
@@ -400,6 +461,23 @@ def render_math_in_markdown(text: str) -> str:
             output.append(unicode_math(text[match.start():position]))
         elif match.group("raw_size") is not None:
             pass
+        elif match.group("raw_arrow") is not None:
+            arrow = annotated_arrow(text, position, raw[1:])
+            if arrow:
+                position = arrow[1]
+                output.append(re.sub(r"([\\`*_{}<>])", r"\\\1", arrow[0]))
+            else:
+                output.append(raw)
+        elif match.group("raw_tag") is not None:
+            argument = group(text, position)
+            if argument:
+                position = argument[1]
+                output.append(unicode_math(text[match.start():position]))
+            else:
+                output.append(raw)
+        elif match.group("raw_rm_subscript") is not None:
+            value = re.sub(r"^₍\\(?:rm|mathrm)\s+", "", raw)[:-1]
+            output.append(r"\_(" + value + ")")
         elif match.group("raw_annotation") is not None:
             label = group(text, position)
             base = math_token(text, label[1]) if label else None
