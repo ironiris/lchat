@@ -97,6 +97,18 @@ class MathTests(unittest.TestCase):
         self.assertEqual(render_math_in_markdown(r'\vec{p'), r'\vec{p')
         self.assertEqual(render_math_in_markdown(r'\numerator'), r'\numerator')
 
+    def test_relativity_matrix_and_bold_commands(self):
+        self.assertEqual(render_math_in_markdown(r"f'=γ\big(1-βcosθ\big)f"), "f'=γ(1-βcosθ)f")
+        self.assertEqual(render_math_in_markdown(r'E=γ mc², \boldsymbol p=γ m\boldsymbol v'), 'E=γ mc², 𝐩=γ m𝐯')
+        self.assertEqual(unicode_math(r'\boldsymbol{\alpha} + \bm{x}'), '𝛂 + 𝐱')
+        self.assertEqual(render_math_in_markdown(r'\Longrightarrow \Longleftrightarrow'), '⟹ ⟺')
+        matrix = r"\begin{pmatrix}ct'\\x'\end{pmatrix}"
+        self.assertEqual(render_math_in_markdown(matrix), "(ct'; x')")
+        self.assertEqual(unicode_math(r'\begin{pmatrix}a & b\\c & d\end{pmatrix}'), '(a, b; c, d)')
+        self.assertIn('(a, b; c, d)', render_math_in_markdown(r'\[\begin{pmatrix}a & b\\c & d\end{pmatrix}\]'))
+        self.assertEqual(render_math_in_markdown('`' + matrix + '`'), '`' + matrix + '`')
+        self.assertEqual(unicode_math(r'\begin{unknown}x\end{unknown}'), r'\begin{unknown}x\end{unknown}')
+
     def test_underbrace(self):
         source = r"x' = γ(x₂ - x₁) - γ v \underbrace{(t_2 - t_1)}₌₀ = γ Δ x"
         self.assertEqual(render_math_in_markdown(source), "x' = γ(x₂ - x₁) - γ v (t₂ - t₁)⏟₌₀ = γ Δ x")

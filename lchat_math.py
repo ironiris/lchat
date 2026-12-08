@@ -35,6 +35,7 @@ SYMBOLS = {
     "oplus": "⊕", "otimes": "⊗", "hbar": "ℏ", "ell": "ℓ", "Re": "ℜ", "Im": "ℑ",
     "leftarrow": "←", "leftrightarrow": "↔", "Leftarrow": "⇐", "Leftrightarrow": "⇔",
     "iff": "⇔", "downarrow": "↓", "mapsto": "↦", "longrightarrow": "⟶",
+    "Longrightarrow": "⟹", "Longleftarrow": "⟸", "Longleftrightarrow": "⟺",
     "vdots": "⋮", "ddots": "⋱", "dots": "…", "prime": "′",
     "min": "min", "lim": "lim", "limsup": "lim sup", "liminf": "lim inf",
     "exp": "exp", "arcsin": "arcsin", "arccos": "arccos", "arctan": "arctan",
@@ -68,6 +69,25 @@ def group(source: str, pos: int) -> tuple[str, int] | None:
     return None
 
 
+def bold_math(value: str) -> str:
+    """Use mathematical bold glyphs where Unicode provides them."""
+    result = []
+    for char in value:
+        name = unicodedata.name(char, "")
+        if name.startswith(("LATIN ", "GREEK ")):
+            name = "MATHEMATICAL BOLD " + name.split(" ", 1)[1].replace(" LETTER ", " ")
+        elif name.startswith("DIGIT "):
+            name = "MATHEMATICAL BOLD " + name
+        else:
+            result.append(char)
+            continue
+        try:
+            result.append(unicodedata.lookup(name))
+        except KeyError:
+            result.append(char)
+    return "".join(result)
+
+
 def unicode_math(source: str) -> str:
     """Convert common TeX commands, nested groups, roots and fractions."""
     source = re.sub(r"⁽\\⁾(mu|nu)(?![a-zA-Z])", lambda m: "^" + SYMBOLS[m.group(1)], source)
@@ -84,7 +104,21 @@ def unicode_math(source: str) -> str:
                 continue
             command = match.group(1)
             end = i + len(match.group(0))
-            if command in ("frac", "dfrac", "tfrac"):
+            if command == "begin":
+                environment = group(source, end)
+                if environment and environment[0] in ("matrix", "pmatrix", "bmatrix", "Bmatrix", "vmatrix", "Vmatrix"):
+                    name, start = environment
+                    close = source.find(r"\end{" + name + "}", start)
+                    if close >= 0:
+                        rows = re.split(r"\\\\(?:\[[^\]]*\])?", source[start:close])
+                        body = "; ".join(", ".join(unicode_math(cell.strip()) for cell in row.split("&")) for row in rows)
+                        left, right = {"matrix": ("[", "]"), "pmatrix": ("(", ")"),
+                                       "bmatrix": ("[", "]"), "Bmatrix": ("{", "}"),
+                                       "vmatrix": ("|", "|"), "Vmatrix": ("‖", "‖")}[name]
+                        out.append(left + body + right)
+                        i = close + len(r"\end{" + name + "}")
+                        continue
+            elif command in ("frac", "dfrac", "tfrac"):
                 numerator = group(source, end)
                 denominator = group(source, numerator[1]) if numerator else None
                 if numerator and denominator:
@@ -130,22 +164,23 @@ def unicode_math(source: str) -> str:
                     out.append({"N": "ℕ", "Z": "ℤ", "Q": "ℚ", "R": "ℝ", "C": "ℂ", "P": "ℙ"}[argument[0]])
                     i = argument[1]
                     continue
-            elif command in ("text", "textrm", "textbf", "textit", "mathrm", "mathbf", "mathit", "mathsf", "mathtt", "operatorname", "boxed"):
+            elif command in ("text", "textrm", "textbf", "textit", "mathrm", "mathbf", "mathit", "mathsf", "mathtt", "operatorname", "boxed", "boldsymbol", "bm"):
                 argument = group(source, end)
                 # TeX also permits a single unbraced token, e.g. \mathrm m.
-                if argument is None and command in ("mathrm", "mathbf", "mathit", "mathsf", "mathtt"):
+                if argument is None and command in ("mathrm", "mathbf", "mathit", "mathsf", "mathtt", "boldsymbol", "bm"):
                     pos = end
                     while pos < len(source) and source[pos].isspace():
                         pos += 1
                     if pos < len(source) and source[pos] not in "{}\\":
                         argument = (source[pos], pos + 1)
                 if argument:
-                    out.append(unicode_math(argument[0]))
+                    value = unicode_math(argument[0])
+                    out.append(bold_math(value) if command in ("boldsymbol", "bm") else value)
                     i = argument[1]
                     continue
             if command in SYMBOLS:
                 out.append(SYMBOLS[command])
-            elif command in ("left", "right", "middle"):
+            elif command in ("left", "right", "middle", "big", "Big", "bigg", "Bigg", "bigl", "bigr", "Bigl", "Bigr", "biggl", "biggr", "Biggl", "Biggr"):
                 if end < len(source) and source[end] == ".":
                     end += 1  # Invisible delimiter, not a literal period.
             elif command in ("displaystyle", "textstyle", "scriptstyle", "limits", "nolimits", "!"):
@@ -269,6 +304,9 @@ PARTS = re.compile(
     r"|(?P<code>`+[^`\n]*`+)"
     r"|(?P<display>\\\[.*?\\\]|\$\$.*?\$\$)"
     r"|(?P<inline>\\\(.*?\\\)|(?<![\\\$])\$(?![\s\$])[^\n$]*?(?<![\s\\])\$(?![\d\$]))"
+    r"|(?P<matrix>(?<!\\)\\begin\{(?P<matrix_name>matrix|pmatrix|bmatrix|Bmatrix|vmatrix|Vmatrix)\}.*?\\end\{(?P=matrix_name)\})"
+    r"|(?P<raw_style>(?<!\\)\\(?:boldsymbol|bm)(?![a-zA-Z])\s*(?:\{|[^\s{}\\]))"
+    r"|(?P<raw_size>(?<!\\)\\(?:biggl|biggr|Biggl|Biggr|bigg|Bigg|bigl|bigr|Bigl|Bigr|big|Big)(?![a-zA-Z]))"
     r"|(?P<boxed>(?<!\\)\\boxed\s*\{)"
     r"|(?P<group_command>(?<!\\)\\(?:vec|underbrace|hat|widehat|bar|overline|dot|ddot|tilde|widetilde|mathbb|sqrt|frac|dfrac|tfrac)\s*\{)"
     r"|(?P<broken_index>(?:⁽\\⁾|₍\\₎)(?:mu|nu)(?![a-zA-Z]))"
@@ -301,6 +339,18 @@ def render_math_in_markdown(text: str) -> str:
         position = match.end()
         if match.group("fence") is not None or match.group("code") is not None:
             output.append(raw)
+        elif match.group("matrix") is not None:
+            output.append(unicode_math(raw))
+        elif match.group("raw_style") is not None:
+            if raw.endswith("{"):
+                argument = group(text, match.end() - 1)
+                if argument is None:
+                    output.append(raw)
+                    continue
+                position = argument[1]
+            output.append(unicode_math(text[match.start():position]))
+        elif match.group("raw_size") is not None:
+            pass
         elif match.group("boxed") is not None:
             argument = group(text, match.start() + len(r"\boxed"))
             if argument is None:
