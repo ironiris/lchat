@@ -109,6 +109,18 @@ class MathTests(unittest.TestCase):
         self.assertEqual(render_math_in_markdown('`' + matrix + '`'), '`' + matrix + '`')
         self.assertEqual(unicode_math(r'\begin{unknown}x\end{unknown}'), r'\begin{unknown}x\end{unknown}')
 
+    def test_unbraced_physics_math(self):
+        self.assertEqual(unicode_math(r'\tfrac12 + \frac{3}4 + \frac 5{6}'), '(1)/(2) + (3)/(4) + (5)/(6)')
+        self.assertEqual(unicode_math(r'\dot a + \ddot a + \bar h'), 'ȧ + ä + h̄')
+        self.assertEqual(unicode_math(r'\mathcal L + \mathcal{F} + \Box'), 'ℒ + ℱ + □')
+        source = r'∫ d⁴x(-\tfrac12∂_λ h_(μν)+\tfrac12∂_λ h)'
+        self.assertEqual(render_math_in_markdown(source), r'∫ d⁴x(-(1)/(2)∂\_λ h\_(μν)+(1)/(2)∂\_λ h)')
+        self.assertEqual(render_math_in_markdown(r'((\dot a)/(a))² + (\ddot a)/(a)'), '((ȧ)/(a))² + (ä)/(a)')
+        self.assertEqual(render_math_in_markdown(r'\Box\bar h_(μν) + \mathcal Lₘ'), r'□h̄\_(μν) + ℒₘ')
+        self.assertEqual(render_math_in_markdown(r'`\tfrac12 \dot a \Box`'), r'`\tfrac12 \dot a \Box`')
+        self.assertEqual(unicode_math(r'\tfrac{1}'), r'\tfrac{1}')
+        self.assertEqual(render_math_in_markdown(r'\dotproduct \Boxed'), r'\dotproduct \Boxed')
+
     def test_underbrace(self):
         source = r"x' = γ(x₂ - x₁) - γ v \underbrace{(t_2 - t_1)}₌₀ = γ Δ x"
         self.assertEqual(render_math_in_markdown(source), "x' = γ(x₂ - x₁) - γ v (t₂ - t₁)⏟₌₀ = γ Δ x")

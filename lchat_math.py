@@ -29,7 +29,7 @@ SYMBOLS = {
     "subseteq": "⊆", "supseteq": "⊇", "nsubseteq": "⊈",
     "cup": "∪", "cap": "∩", "setminus": "∖", "emptyset": "∅", "varnothing": "∅",
     "forall": "∀", "exists": "∃", "nexists": "∄", "neg": "¬", "land": "∧", "lor": "∨",
-    "partial": "∂", "nabla": "∇", "prod": "∏", "coprod": "∐", "oint": "∮",
+    "partial": "∂", "nabla": "∇", "Box": "□", "square": "□", "prod": "∏", "coprod": "∐", "oint": "∮",
     "iint": "∬", "iiint": "∭", "perp": "⊥", "parallel": "∥", "angle": "∠",
     "degree": "°", "circ": "∘", "bullet": "•", "ast": "∗", "star": "⋆",
     "oplus": "⊕", "otimes": "⊗", "hbar": "ℏ", "ell": "ℓ", "Re": "ℜ", "Im": "ℑ",
@@ -67,6 +67,35 @@ def group(source: str, pos: int) -> tuple[str, int] | None:
                 return source[start:pos], pos + 1
         pos += 1
     return None
+
+
+def math_token(source: str, pos: int) -> tuple[str, int] | None:
+    """Read one TeX argument, braced or a single token, if complete."""
+    while pos < len(source) and source[pos].isspace():
+        pos += 1
+    if pos >= len(source) or source[pos] == "}":
+        return None
+    if source[pos] == "{":
+        return group(source, pos)
+    if source[pos] == "\\":
+        match = re.match(r"\\[a-zA-Z]+|\\[^a-zA-Z]", source[pos:])
+        return (match.group(), pos + len(match.group())) if match else None
+    return source[pos], pos + 1
+
+
+def script_math(value: str) -> str:
+    result = []
+    for char in value:
+        if char.isascii() and char.isalpha():
+            size = "CAPITAL" if char.isupper() else "SMALL"
+            for prefix in ("MATHEMATICAL SCRIPT", "SCRIPT"):
+                try:
+                    char = unicodedata.lookup(f"{prefix} {size} {char.upper()}")
+                    break
+                except KeyError:
+                    pass
+        result.append(char)
+    return "".join(result)
 
 
 def bold_math(value: str) -> str:
@@ -119,8 +148,8 @@ def unicode_math(source: str) -> str:
                         i = close + len(r"\end{" + name + "}")
                         continue
             elif command in ("frac", "dfrac", "tfrac"):
-                numerator = group(source, end)
-                denominator = group(source, numerator[1]) if numerator else None
+                numerator = math_token(source, end)
+                denominator = math_token(source, numerator[1]) if numerator else None
                 if numerator and denominator:
                     out.append(f"({unicode_math(numerator[0])})/({unicode_math(denominator[0])})")
                     i = denominator[1]
@@ -132,7 +161,7 @@ def unicode_math(source: str) -> str:
                     i = argument[1]
                     continue
             elif command in ("vec", "hat", "widehat", "bar", "overline", "dot", "ddot", "tilde", "widetilde"):
-                argument = group(source, end)
+                argument = math_token(source, end)
                 if argument:
                     value = unicode_math(argument[0])
                     mark = {"vec": "⃗", "hat": "̂", "widehat": "̂", "bar": "̄", "overline": "̄",
@@ -157,6 +186,12 @@ def unicode_math(source: str) -> str:
                     value = unicode_math(radicand[0])
                     out.append(("√" if not index else index + "√") + (value if len(value) == 1 else f"({value})"))
                     i = radicand[1]
+                    continue
+            elif command == "mathcal":
+                argument = math_token(source, end)
+                if argument:
+                    out.append(script_math(unicode_math(argument[0])))
+                    i = argument[1]
                     continue
             elif command == "mathbb":
                 argument = group(source, end)
@@ -308,12 +343,14 @@ PARTS = re.compile(
     r"|(?P<raw_style>(?<!\\)\\(?:boldsymbol|bm)(?![a-zA-Z])\s*(?:\{|[^\s{}\\]))"
     r"|(?P<raw_size>(?<!\\)\\(?:biggl|biggr|Biggl|Biggr|bigg|Bigg|bigl|bigr|Bigl|Bigr|big|Big)(?![a-zA-Z]))"
     r"|(?P<boxed>(?<!\\)\\boxed\s*\{)"
+    r"|(?P<raw_atom>(?<!\\)\\(?:tfrac|dfrac|frac|widehat|widetilde|overline|vec|hat|bar|dot|ddot|tilde|mathcal)(?![a-zA-Z]))"
     r"|(?P<group_command>(?<!\\)\\(?:vec|underbrace|hat|widehat|bar|overline|dot|ddot|tilde|widetilde|mathbb|sqrt|frac|dfrac|tfrac)\s*\{)"
     r"|(?P<broken_index>(?:⁽\\⁾|₍\\₎)(?:mu|nu)(?![a-zA-Z]))"
     r"|(?P<greek_index>⁽[α-ωΑ-Ω]+⁾|₍[α-ωΑ-Ω]+₎)"
     # Only replace known commands outside delimiters; unknown commands and
     # ordinary Markdown remain untouched.
     r"|(?P<raw_command>(?<!\\)\\(?:" + "|".join(sorted(SYMBOLS, key=len, reverse=True)) + r")(?![a-zA-Z]))"
+    r"|(?P<raw_greek_subscript>(?<=[a-zA-Zα-ωΑ-Ω∂])_(?:[α-ωΑ-Ω]|\([α-ωΑ-Ω]+\)))"
     r"|(?P<raw_subscript>(?<=[a-zA-Zα-ωΑ-Ω])_\([a-zA-Z0-9+\-=]+\))",
     re.MULTILINE | re.DOTALL,
 )
@@ -351,6 +388,21 @@ def render_math_in_markdown(text: str) -> str:
             output.append(unicode_math(text[match.start():position]))
         elif match.group("raw_size") is not None:
             pass
+        elif match.group("raw_atom") is not None:
+            argument = math_token(text, position)
+            if argument:
+                end = argument[1]
+                if raw[1:] in ("frac", "dfrac", "tfrac"):
+                    denominator = math_token(text, end)
+                    if denominator:
+                        end = denominator[1]
+                    else:
+                        output.append(raw)
+                        continue
+                position = end
+                output.append(unicode_math(text[match.start():position]))
+            else:
+                output.append(raw)
         elif match.group("boxed") is not None:
             argument = group(text, match.start() + len(r"\boxed"))
             if argument is None:
@@ -383,6 +435,8 @@ def render_math_in_markdown(text: str) -> str:
             output.append(math_code_block(raw[2:-2]))
         elif match.group("raw_command") is not None:
             output.append(SYMBOLS[raw[1:]])
+        elif match.group("raw_greek_subscript") is not None:
+            output.append(r"\_" + raw[1:])
         elif match.group("raw_subscript") is not None:
             value = raw[2:-1]
             translated = value.translate(SUBSCRIPT)
