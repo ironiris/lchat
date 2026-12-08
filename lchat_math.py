@@ -32,6 +32,8 @@ SYMBOLS = {
     "partial": "∂", "nabla": "∇", "Box": "□", "square": "□", "prod": "∏", "coprod": "∐", "oint": "∮",
     "iint": "∬", "iiint": "∭", "perp": "⊥", "parallel": "∥", "angle": "∠",
     "degree": "°", "circ": "∘", "bullet": "•", "ast": "∗", "star": "⋆",
+    "langle": "⟨", "rangle": "⟩", "Vert": "‖", "lVert": "‖", "rVert": "‖",
+    "vert": "|", "lvert": "|", "rvert": "|", "blacksquare": "∎", "qed": "∎",
     "oplus": "⊕", "otimes": "⊗", "hbar": "ℏ", "ell": "ℓ", "Re": "ℜ", "Im": "ℑ",
     "leftarrow": "←", "leftrightarrow": "↔", "Leftarrow": "⇐", "Leftrightarrow": "⇔",
     "iff": "⇔", "downarrow": "↓", "mapsto": "↦", "longrightarrow": "⟶",
@@ -281,6 +283,9 @@ def unicode_math(source: str) -> str:
                     continue
             if command in SYMBOLS:
                 out.append(SYMBOLS[command])
+                if command in ("langle", "lVert", "lvert"):
+                    while end < len(source) and source[end] in " \t":
+                        end += 1
             elif command in ("left", "right", "middle", "big", "Big", "bigg", "Bigg", "bigl", "bigr", "Bigl", "Bigr", "biggl", "biggr", "Biggl", "Biggr"):
                 if end < len(source) and source[end] == ".":
                     end += 1  # Invisible delimiter, not a literal period.
@@ -291,6 +296,8 @@ def unicode_math(source: str) -> str:
                 pass
             elif command in (",", ";", ":", " ", "quad", "qquad", "enspace"):
                 out.append("  " if command == "qquad" else " ")
+            elif command == "|":
+                out.append("‖")
             elif command in ("{", "}", "_", "%", "$", "#"):
                 out.append(command)
             else:
@@ -413,6 +420,7 @@ PARTS = re.compile(
     r"|(?P<raw_style>(?<!\\)\\(?:boldsymbol|bm)(?![a-zA-Z])\s*(?:\{|[^\s{}\\]))"
     r"|(?P<raw_size>(?<!\\)\\(?:biggl|biggr|Biggl|Biggr|bigg|Bigg|bigl|bigr|Bigl|Bigr|big|Big)(?![a-zA-Z]))"
     r"|(?P<boxed>(?<!\\)\\boxed\s*\{)"
+    r"|(?P<raw_norm>(?<!\\)\\\|)"
     r"|(?P<raw_arrow>(?<!\\)\\(?:xrightarrow|xleftarrow)(?![a-zA-Z]))"
     r"|(?P<raw_tag>(?<!\\)\\tag(?![a-zA-Z]))"
     r"|(?P<raw_rm_subscript>₍\\(?:rm|mathrm)\s+[^₎]+₎)"
@@ -465,6 +473,8 @@ def render_math_in_markdown(text: str) -> str:
             output.append(unicode_math(text[match.start():position]))
         elif match.group("raw_size") is not None:
             pass
+        elif match.group("raw_norm") is not None:
+            output.append("‖")
         elif match.group("raw_arrow") is not None:
             arrow = annotated_arrow(text, position, raw[1:])
             if arrow:
@@ -544,6 +554,9 @@ def render_math_in_markdown(text: str) -> str:
             output.append(math_code_block(raw[2:-2]))
         elif match.group("raw_command") is not None:
             output.append(SYMBOLS[raw[1:]])
+            if raw[1:] in ("langle", "lVert", "lvert"):
+                while position < len(text) and text[position] in " \t":
+                    position += 1
         elif match.group("raw_greek_subscript") is not None:
             output.append(r"\_" + raw[1:])
         elif match.group("raw_subscript") is not None:

@@ -152,6 +152,14 @@ class MathTests(unittest.TestCase):
         self.assertEqual(render_math_in_markdown(r'`\rm diag`'), r'`\rm diag`')
         self.assertEqual(render_math_in_markdown(r'\rms'), r'\rms')
 
+    def test_pythagoras_norm_and_inner_product(self):
+        source = r'\|u+v\|²=\|u\|²+\|v\|²+2\langle u,v\rangle (\langle u,v\rangle=0)'
+        self.assertEqual(render_math_in_markdown(source), '‖u+v‖²=‖u‖²+‖v‖²+2⟨u,v⟩ (⟨u,v⟩=0)')
+        self.assertEqual(unicode_math(r'\|u\|^2 + \langle u,v\rangle'), '‖u‖² + ⟨u,v⟩')
+        self.assertEqual(render_math_in_markdown(r'c²=a²+b².  \blacksquare'), 'c²=a²+b².  ∎')
+        self.assertEqual(render_math_in_markdown('`' + source + '`'), '`' + source + '`')
+        self.assertEqual(render_math_in_markdown(r'\\|u\\| \langley'), r'\\|u\\| \langley')
+
     def test_underbrace(self):
         source = r"x' = γ(x₂ - x₁) - γ v \underbrace{(t_2 - t_1)}₌₀ = γ Δ x"
         self.assertEqual(render_math_in_markdown(source), "x' = γ(x₂ - x₁) - γ v (t₂ - t₁)⏟₌₀ = γ Δ x")
