@@ -147,6 +147,14 @@ def unicode_math(source: str) -> str:
                         out.append(left + body + right)
                         i = close + len(r"\end{" + name + "}")
                         continue
+            elif command in ("overset", "stackrel", "underset"):
+                label = group(source, end)
+                base = math_token(source, label[1]) if label else None
+                if label and base:
+                    direction = "below" if command == "underset" else "above"
+                    out.append(f"{unicode_math(base[0])} [{direction}: {unicode_math(label[0])}]")
+                    i = base[1]
+                    continue
             elif command in ("frac", "dfrac", "tfrac"):
                 numerator = math_token(source, end)
                 denominator = math_token(source, numerator[1]) if numerator else None
@@ -259,7 +267,8 @@ def unicode_math(source: str) -> str:
             elif any("GREEK" in unicodedata.name(c, "") for c in value):
                 out.append(char + (value if len(value) == 1 else "(" + value + ")"))
             else:
-                out.append("⁽" + value + "⁾" if char == "^" else "₍" + value + "₎")
+                out.append("^(" + value + ")" if char == "^" and "/" in value else
+                           "⁽" + value + "⁾" if char == "^" else "₍" + value + "₎")
             i = end
         elif char == "{":
             argument = group(source, i)
@@ -343,8 +352,11 @@ PARTS = re.compile(
     r"|(?P<raw_style>(?<!\\)\\(?:boldsymbol|bm)(?![a-zA-Z])\s*(?:\{|[^\s{}\\]))"
     r"|(?P<raw_size>(?<!\\)\\(?:biggl|biggr|Biggl|Biggr|bigg|Bigg|bigl|bigr|Bigl|Bigr|big|Big)(?![a-zA-Z]))"
     r"|(?P<boxed>(?<!\\)\\boxed\s*\{)"
+    r"|(?P<raw_annotation>(?<!\\)\\(?:overset|stackrel|underset)(?![a-zA-Z]))"
     r"|(?P<raw_atom>(?<!\\)\\(?:tfrac|dfrac|frac|widehat|widetilde|overline|vec|hat|bar|dot|ddot|tilde|mathcal)(?![a-zA-Z]))"
     r"|(?P<group_command>(?<!\\)\\(?:vec|underbrace|hat|widehat|bar|overline|dot|ddot|tilde|widetilde|mathbb|sqrt|frac|dfrac|tfrac)\s*\{)"
+    r"|(?P<fraction_exponent>⁽[-+−]?[0-9]+/[0-9]+⁾)"
+    r"|(?P<nested_subscript>₍[^₍₎]*₍[^₍₎]*₎[^₍₎]*₎)"
     r"|(?P<broken_index>(?:⁽\\⁾|₍\\₎)(?:mu|nu)(?![a-zA-Z]))"
     r"|(?P<greek_index>⁽[α-ωΑ-Ω]+⁾|₍[α-ωΑ-Ω]+₎)"
     # Only replace known commands outside delimiters; unknown commands and
@@ -388,6 +400,14 @@ def render_math_in_markdown(text: str) -> str:
             output.append(unicode_math(text[match.start():position]))
         elif match.group("raw_size") is not None:
             pass
+        elif match.group("raw_annotation") is not None:
+            label = group(text, position)
+            base = math_token(text, label[1]) if label else None
+            if label and base:
+                position = base[1]
+                output.append(unicode_math(text[match.start():position]))
+            else:
+                output.append(raw)
         elif match.group("raw_atom") is not None:
             argument = math_token(text, position)
             if argument:
@@ -425,6 +445,11 @@ def render_math_in_markdown(text: str) -> str:
                     if denominator:
                         position = denominator[1]
                 output.append(unicode_math(text[match.start():position]))
+        elif match.group("fraction_exponent") is not None:
+            output.append("^(" + raw[1:-1] + ")")
+        elif match.group("nested_subscript") is not None:
+            value = raw.translate(str.maketrans("₍₎₀₁₂₃₄₅₆₇₈₉₊₋₌ₐₑₕᵢⱼₖₗₘₙₒₚᵣₛₜᵤᵥₓ", "()0123456789+-=aehijklmnoprstuvx"))
+            output.append(r"\_(" + value[1:-1].replace("(", r"\_(") + ")")
         elif match.group("broken_index") is not None:
             symbol = SYMBOLS[raw[3:]]
             output.append(("^" + symbol) if raw[0] == "⁽" else (r"\_" + symbol))

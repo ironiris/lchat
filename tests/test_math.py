@@ -121,6 +121,17 @@ class MathTests(unittest.TestCase):
         self.assertEqual(unicode_math(r'\tfrac{1}'), r'\tfrac{1}')
         self.assertEqual(render_math_in_markdown(r'\dotproduct \Boxed'), r'\dotproduct \Boxed')
 
+    def test_fraction_indices_and_relation_annotations(self):
+        self.assertEqual(render_math_in_markdown('∝ a⁽-1/2⁾ 프리드만'), '∝ a^(-1/2) 프리드만')
+        self.assertEqual(render_math_in_markdown(r'$a^{-1/2}$'), 'a^(-1/2)')
+        self.assertEqual(render_math_in_markdown('d⁴x⏟₍S₍g₎₎+Sₘ'), r'd⁴x⏟\_(S\_(g))+Sₘ')
+        self.assertEqual(render_math_in_markdown(r'T_(μν)'), r'T\_(μν)')
+        self.assertEqual(render_math_in_markdown(r'\overset{\nabla^2\Phi=4\pi G\rho}='), '= [above: ∇²Φ=4π Gρ]')
+        self.assertEqual(render_math_in_markdown(r'\stackrel{!}= -∂ᵢΦ'), '= [above: !] -∂ᵢΦ')
+        self.assertEqual(unicode_math(r'\underset{n}{x}'), 'x [below: n]')
+        self.assertEqual(render_math_in_markdown(r'`\overset{!}= a⁽-1/2⁾`'), r'`\overset{!}= a⁽-1/2⁾`')
+        self.assertEqual(unicode_math(r'\overset{!}'), r'\overset{!}')
+
     def test_underbrace(self):
         source = r"x' = γ(x₂ - x₁) - γ v \underbrace{(t_2 - t_1)}₌₀ = γ Δ x"
         self.assertEqual(render_math_in_markdown(source), "x' = γ(x₂ - x₁) - γ v (t₂ - t₁)⏟₌₀ = γ Δ x")
