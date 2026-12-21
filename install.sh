@@ -52,8 +52,15 @@ if [ -e "$install_dir" ] || [ -L "$install_dir" ]; then
         printf '오류: %s가 이미 존재하지만 lchat Git 설치가 아닙니다. 덮어쓰지 않았습니다.\n' "$install_dir" >&2
         exit 1
     fi
-    printf '기존 설치를 유지합니다: %s\n' "$install_dir"
-    echo '최신 버전으로 업데이트하려면 설치 디렉터리에서 git pull --ff-only를 실행하세요.'
+    printf '기존 설치 업데이트: %s\n' "$install_dir"
+    if ! git -C "$install_dir" rev-parse --abbrev-ref --symbolic-full-name '@{upstream}' >/dev/null 2>&1; then
+        printf '오류: 설치 저장소에 추적 원격 브랜치가 설정되지 않았습니다. 로컬 변경은 유지했습니다.\n' >&2
+        exit 1
+    fi
+    if ! git -C "$install_dir" pull --ff-only --autostash; then
+        printf '오류: 업데이트하지 못했습니다. fast-forward가 불가능하거나 로컬 수정 복원 중 충돌이 발생했습니다. 강제 덮어쓰기는 하지 않았습니다.\n' >&2
+        exit 1
+    fi
 else
     temporary=$(mktemp -d "$install_parent/.lchat-install.XXXXXX")
     trap 'rm -rf "$temporary"' EXIT
