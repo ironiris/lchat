@@ -42,6 +42,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "timeout": 180,
     "temperature": None,
     "max_tokens": None,
+    "reasoning_effort": "",
     "disable_qwen_thinking": False,
 }
 
@@ -53,6 +54,11 @@ def is_qwen_model(model: str) -> bool:
 def apply_qwen_thinking_setting(payload: dict[str, Any], model: str, disable_qwen_thinking: bool) -> None:
     if is_qwen_model(model):
         payload["enable_thinking"] = not disable_qwen_thinking
+
+
+def apply_reasoning_effort_setting(payload: dict[str, Any], reasoning_effort: str) -> None:
+    if isinstance(reasoning_effort, str) and reasoning_effort.strip():
+        payload["reasoning_effort"] = reasoning_effort.strip()
 
 
 def parse_bool(value: str) -> bool:
@@ -106,6 +112,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--timeout", type=float, help="Request timeout in seconds")
     parser.add_argument("--temperature", type=float, help="Sampling temperature (API default if omitted)")
     parser.add_argument("--max-tokens", type=int, help="Maximum generated tokens")
+    parser.add_argument("--reasoning-effort", help="Endpoint-supported reasoning effort; env: LCHAT_REASONING_EFFORT")
     parser.add_argument("--config", nargs="?", const="", metavar="FILE",
                         help="Use FILE; without FILE, print the default settings-file path and exit")
     parser.add_argument("--reset", action="store_true", help="Reset settings to defaults before running")
@@ -987,6 +994,7 @@ def main() -> int:
         "LCHAT_TIMEOUT": ("timeout", float),
         "LCHAT_TEMPERATURE": ("temperature", float),
         "LCHAT_MAX_TOKENS": ("max_tokens", int),
+        "LCHAT_REASONING_EFFORT": ("reasoning_effort", str),
         "LCHAT_DISABLE_QWEN_THINKING": ("disable_qwen_thinking", parse_bool),
     }
     try:
@@ -995,7 +1003,7 @@ def main() -> int:
                 config[key] = convert(os.environ[env_name])
     except ValueError as error:
         parser.error(f"Invalid environment setting: {error}")
-    for key in ("endpoint", "model", "api_key", "system", "host", "port", "timeout", "temperature", "max_tokens"):
+    for key in ("endpoint", "model", "api_key", "system", "host", "port", "timeout", "temperature", "max_tokens", "reasoning_effort"):
         value = getattr(args, key)
         if value is not None:
             config[key] = value
@@ -1003,7 +1011,7 @@ def main() -> int:
         print("[info] Windows에서는 웹 호스팅을 건너뛰고 터미널 모드로 실행합니다.", file=sys.stderr)
     if config.get("port") is not None and os.name != "nt" and not args.terminal_only and not args.plain:
         command = [sys.executable, str(Path(__file__).resolve().parent / "lchat_web.py"), "--config", str(config_path)]
-        for key in ("endpoint", "model", "system", "host", "port", "timeout", "temperature", "max_tokens"):
+        for key in ("endpoint", "model", "system", "host", "port", "timeout", "temperature", "max_tokens", "reasoning_effort"):
             value = getattr(args, key)
             if value is not None:
                 command.extend(("--" + key.replace("_", "-"), str(value)))
@@ -1043,6 +1051,9 @@ def main() -> int:
     args.timeout = config["timeout"]
     args.temperature = config["temperature"]
     args.max_tokens = config["max_tokens"]
+    args.reasoning_effort = config.get("reasoning_effort", "") or ""
+    if not isinstance(args.reasoning_effort, str):
+        parser.error("reasoning_effort in config must be a string.")
     args.host = config["host"]
     args.port = config["port"]
     args.config_path = config_path
@@ -1111,6 +1122,7 @@ def main() -> int:
         if args.max_tokens is not None:
             payload["max_tokens"] = args.max_tokens
         apply_qwen_thinking_setting(payload, args.model, args.disable_qwen_thinking)
+        apply_reasoning_effort_setting(payload, args.reasoning_effort)
 
         print("assistant> ", end="", flush=True)
         try:

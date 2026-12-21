@@ -14,11 +14,12 @@ from lchat_tui import ChatApp, ChatTableContent, Composer, ModelScreen, Select, 
 
 def arguments(path):
     return argparse.Namespace(endpoint="http://localhost:8070/v1", model="test", api_key="", timeout=10,
-        system="system", no_stream=False, temperature=None, max_tokens=None, disable_qwen_thinking=False,
+        system="system", no_stream=False, temperature=None, max_tokens=None, reasoning_effort="", disable_qwen_thinking=False,
         enter_sends=True, tui_enabled=True, host="127.0.0.1", port=None, config_path=path)
 
 
 def fake_generate(args, url, events, payload, started):
+    fake_generate.last_payload = payload.copy()
     events.put(("connected", None))
     events.put(("thinking", "reason"))
     events.put(("token", "Hello"))
@@ -31,6 +32,7 @@ class TextualTests(unittest.IsolatedAsyncioTestCase):
     async def test_send_history_and_settings(self):
         with tempfile.TemporaryDirectory() as directory, \
              patch("lchat_tui.fetch_models_response", return_value=b'{"data":[{"id":"test"}]}'), \
+             patch("lchat_tui.fetch_reasoning_efforts", return_value=["low", "high"]), \
              patch("lchat_tui.generate", side_effect=fake_generate):
             path = Path(directory) / "config.json"
             app = ChatApp(arguments(path), "http://localhost:8070/v1/chat/completions")
@@ -47,12 +49,20 @@ class TextualTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(app.query_one(Composer).text, "hi\nx")
                 await pilot.press("f2")
                 self.assertIsInstance(app.screen, SettingsScreen)
+                await pilot.pause(.3)
+                app.screen.query_one("#reasoning-effort", Select).value = "high"
                 app.screen.query_one("#save").scroll_visible(animate=False)
                 await pilot.pause()
                 await pilot.click("#save")
                 await pilot.pause(.4)
-                self.assertEqual(json.loads(path.read_text())["model"], "test")
+                saved = json.loads(path.read_text())
+                self.assertEqual(saved["model"], "test")
+                self.assertEqual(saved["reasoning_effort"], "high")
                 self.assertNotIsInstance(app.screen, SettingsScreen)
+                app.query_one(Composer).load_text("again")
+                await pilot.press("enter")
+                await pilot.pause(.3)
+                self.assertEqual(fake_generate.last_payload.get("reasoning_effort"), "high")
                 await pilot.press("f4")
                 await pilot.pause(.2)
                 self.assertIsInstance(app.screen, ModelScreen)
@@ -197,7 +207,7 @@ class TextualTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(TABLE_BOX.bottom, '━')
 
     async def test_composer_focus_and_compact_settings(self):
-        with patch("lchat_tui.fetch_models_response", return_value=b'{"data":[{"id":"test"}]}'), patch("lchat_tui.generate", side_effect=fake_generate):
+        with patch("lchat_tui.fetch_models_response", return_value=b'{"data":[{"id":"test"}]}'), patch("lchat_tui.fetch_reasoning_efforts", return_value=["low", "high"]), patch("lchat_tui.generate", side_effect=fake_generate):
             app = ChatApp(arguments("/tmp/nonexistent-lchat-config"), "http://localhost:8070/v1/chat/completions")
             async with app.run_test(size=(80, 24)) as pilot:
                 await pilot.pause(.2)
@@ -211,9 +221,15 @@ class TextualTests(unittest.IsolatedAsyncioTestCase):
                 await pilot.pause()
                 self.assertIsInstance(app.screen, SettingsScreen)
                 dialog = app.screen.query_one("#settings-dialog")
-                for selector in ("#endpoint", "#model", "#timeout", "#temperature", "#host", "#port"):
+                status = app.screen.query_one("#reasoning-status")
+                reasoning_row = app.screen.query_one("#reasoning-row")
+                self.assertLessEqual(status.region.bottom, reasoning_row.region.y)
+                self.assertGreaterEqual(app.screen.query_one("#reasoning-effort", Select).region.height, 3)
+                for selector in ("#endpoint", "#model", "#timeout", "#temperature", "#reasoning-effort", "#host", "#port"):
                     field = app.screen.query_one(selector)
                     self.assertLessEqual(field.region.right, dialog.region.right - 1, selector)
+                app.screen.query_one("#save").scroll_visible(animate=False)
+                await pilot.pause()
                 self.assertLessEqual(app.screen.query_one("#save").region.bottom, dialog.region.bottom - 1)
                 await pilot.click("#endpoint")
                 self.assertEqual(app.focused.id, "endpoint")

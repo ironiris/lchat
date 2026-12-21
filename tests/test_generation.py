@@ -11,9 +11,10 @@ import time
 import unittest
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from unittest.mock import patch
 
-from lchat import complete, generate, wrap_markdown_bold
-from lchat_web import DEFAULTS, make_handler
+from lchat import apply_reasoning_effort_setting, complete, generate, wrap_markdown_bold
+from lchat_web import DEFAULTS, fetch_reasoning_efforts, make_handler, parse_reasoning_efforts
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -44,6 +45,19 @@ class Handler(BaseHTTPRequestHandler):
 
 
 class GenerationTests(unittest.TestCase):
+    def test_reasoning_effort_payload_and_capability_discovery(self):
+        payload = {}
+        apply_reasoning_effort_setting(payload, "high")
+        self.assertEqual(payload, {"reasoning_effort": "high"})
+        apply_reasoning_effort_setting(payload, "")
+        self.assertEqual(payload, {"reasoning_effort": "high"})
+
+        model_metadata = json.dumps({"data": [{"id": "model", "reasoning": {"efforts": ["low", "high", "high"]}}]}).encode()
+        self.assertEqual(parse_reasoning_efforts(model_metadata, model="model"), ["low", "high"])
+        health = json.dumps({"family": "MuseGlimmer"}).encode()
+        self.assertEqual(parse_reasoning_efforts(b'{"data":[]}', health), ["auto", "none", "low", "medium", "high", "xhigh"])
+        self.assertEqual(parse_reasoning_efforts(b'{"data":[]}', b'{"family":"Other"}'), [])
+
     def test_star_emphasis_is_bold_in_plain_output(self):
         cases = [
             ('*강조*', [('강조', True)]),
@@ -95,7 +109,8 @@ class GenerationTests(unittest.TestCase):
     def test_web_logs_upstream_response(self):
         with tempfile.TemporaryDirectory() as directory:
             log_dir = Path(directory) / 'log'
-            config = {**DEFAULTS, 'endpoint': f'http://127.0.0.1:{self.server.server_port}/v1', 'model': 'model'}
+            Handler.calls.clear()
+            config = {**DEFAULTS, 'endpoint': f'http://127.0.0.1:{self.server.server_port}/v1', 'model': 'model', 'reasoning_effort': 'high'}
             state = {'config': config, 'config_path': Path(directory) / 'config.json', 'lock': threading.RLock(), 'quiet': True, 'log_dir': log_dir}
             server = ThreadingHTTPServer(('127.0.0.1', 0), make_handler(state))
             thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -106,9 +121,58 @@ class GenerationTests(unittest.TestCase):
                     headers={'Content-Type': 'application/json'})
                 with urllib.request.urlopen(request, timeout=5) as response:
                     self.assertIn(b'[DONE]', response.read())
+                self.assertEqual(Handler.calls[-1]['reasoning_effort'], 'high')
                 self.assertEqual(next(log_dir.glob('*.answer.txt')).read_text(), 'answer')
                 self.assertEqual(next(log_dir.glob('*.thinking.txt')).read_text(), 'thought')
                 self.assertIn(b'reasoning_content', next(log_dir.glob('*.sse')).read_bytes())
+            finally:
+                server.shutdown()
+                server.server_close()
+                thread.join()
+
+    def test_endpoint_reasoning_effort_discovery(self):
+        class CapabilityHandler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                if self.path == "/v1/models":
+                    body = b'{"data":[{"id":"model"}]}'
+                elif self.path == "/health":
+                    body = b'{"family":"MuseGlimmer"}'
+                else:
+                    self.send_error(404)
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(body)
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), CapabilityHandler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            config = {"endpoint": f"http://127.0.0.1:{server.server_port}/v1", "model": "model", "timeout": 5}
+            self.assertEqual(fetch_reasoning_efforts(config), ["auto", "none", "low", "medium", "high", "xhigh"])
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join()
+
+    def test_web_reasoning_effort_discovery_api(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = {**DEFAULTS, 'endpoint': 'http://127.0.0.1:9999/v1', 'model': 'model'}
+            state = {'config': config, 'config_path': Path(directory) / 'config.json', 'lock': threading.RLock(), 'quiet': True}
+            server = ThreadingHTTPServer(('127.0.0.1', 0), make_handler(state))
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                with patch('lchat_web.fetch_reasoning_efforts', return_value=['low', 'high']):
+                    request = urllib.request.Request(f'http://127.0.0.1:{server.server_port}/api/reasoning-efforts',
+                        data=json.dumps({'endpoint': config['endpoint']}).encode(),
+                        headers={'Content-Type': 'application/json'})
+                    with urllib.request.urlopen(request, timeout=5) as response:
+                        self.assertEqual(json.load(response), {'reasoning_efforts': ['low', 'high']})
             finally:
                 server.shutdown()
                 server.server_close()

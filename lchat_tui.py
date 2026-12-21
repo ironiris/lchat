@@ -19,9 +19,9 @@ from textual.screen import ModalScreen
 from textual.widgets import Button, Checkbox, Footer, Header, Input, Label, Markdown, Select, Static, TextArea
 from textual.widgets._markdown import MarkdownTableContent
 
-from lchat import apply_qwen_thinking_setting, completion_url, generate, save_settings, split_thinking_text
+from lchat import apply_qwen_thinking_setting, apply_reasoning_effort_setting, completion_url, generate, save_settings, split_thinking_text
 from lchat_math import render_math_in_markdown
-from lchat_web import fetch_models_response, parse_available_models
+from lchat_web import fetch_models_response, fetch_reasoning_efforts, parse_available_models
 
 
 TABLE_BOX = Box("┌─┬┒\n│ │┃\n├─┼┨\n│ │┃\n├─┼┨\n├─┼┨\n│ │┃\n┕━┷┛\n")
@@ -219,7 +219,7 @@ class ModelScreen(ModalScreen):
 class SettingsScreen(ModalScreen):
     CSS = """
     SettingsScreen { align: center middle; }
-    #settings-dialog { width: 92%; max-width: 96; height: auto; max-height: 95%; border: round $primary; background: $surface; padding: 0 1; }
+    #settings-dialog { width: 92%; max-width: 96; height: auto; max-height: 100%; border: round $primary; background: $surface; padding: 0 1; }
     #settings-title { text-style: bold; color: $text; background: $primary 35%; padding: 0 1; height: 1; }
     .section-title { color: $primary-lighten-2; text-style: bold; height: 1; }
     .setting-pair { height: 1; }
@@ -227,6 +227,11 @@ class SettingsScreen(ModalScreen):
     .setting-row Label { width: 15; height: 1; color: $text-muted; }
     .setting-row Input { width: 1fr; height: 1; border: none; padding: 0 1; background: $boost; }
     .setting-row Input:focus { border: none; background: $primary 35%; }
+    #reasoning-row { height: 3; }
+    #reasoning-row Select { width: 1fr; height: 3; border: round $primary; background: $boost; }
+    #reasoning-row Select:focus { border: round $accent; }
+    #reasoning-row Button { width: 10; height: 3; padding: 0 1; }
+    #reasoning-status { height: auto; color: $text-muted; }
     #settings-dialog.narrow .setting-pair { layout: vertical; height: 2; }
     #settings-dialog.narrow .setting-pair .setting-row { width: 100%; }
     #system { height: 3; border: round $primary 50%; }
@@ -243,6 +248,9 @@ class SettingsScreen(ModalScreen):
         super().__init__()
         self.args = args
         self.saving = False
+
+    def on_mount(self) -> None:
+        self.call_after_refresh(self.discover_reasoning_efforts)
 
     def action_dismiss(self) -> None:
         if not self.saving:
@@ -267,6 +275,15 @@ class SettingsScreen(ModalScreen):
                 yield from field("timeout", "Timeout (초)")
                 yield from field("temperature", "Temperature")
             yield from field("max_tokens", "Max tokens")
+            yield Static("서버 지원 단계: 조회 대기", id="reasoning-status")
+            reasoning_effort = getattr(a, "reasoning_effort", "")
+            reasoning_options = [("Default (서버 기본값)", "")]
+            if reasoning_effort:
+                reasoning_options.append((f"저장된 설정 ({reasoning_effort})", reasoning_effort))
+            with Horizontal(classes="setting-row", id="reasoning-row"):
+                yield Label("추론 깊이 ▾")
+                yield Select(reasoning_options, value=reasoning_effort, allow_blank=False, id="reasoning-effort")
+                yield Button("조회", id="discover-reasoning")
             yield Static("── 웹 호스팅 · 포트가 비어 있으면 꺼짐", classes="section-title")
             with Horizontal(classes="setting-pair"):
                 yield from field("host", "Bind host")
@@ -289,9 +306,71 @@ class SettingsScreen(ModalScreen):
         message.update(text)
         message.styles.display = "block" if text else "none"
 
+    def discover_reasoning_efforts(self) -> None:
+        if not self.is_mounted:
+            return
+        endpoint = self.query_one("#endpoint", Input).value.strip()
+        status = self.query_one("#reasoning-status", Static)
+        if not endpoint:
+            status.update("먼저 Endpoint를 입력하세요.")
+            return
+        data = {
+            "endpoint": endpoint,
+            "model": self.query_one("#model", Input).value.strip(),
+            "api_key": self.query_one("#api-key", Input).value.strip(),
+            "timeout": 5,
+        }
+        self.query_one("#discover-reasoning", Button).disabled = True
+        status.update("서버 지원 단계: 현재 엔드포인트 조회 중…")
+        self.run_worker(lambda: self._fetch_reasoning_efforts(data), thread=True)
+
+    def _fetch_reasoning_efforts(self, data: dict[str, Any]) -> None:
+        try:
+            efforts = fetch_reasoning_efforts(data)
+        except Exception as error:
+            if self.is_mounted:
+                self.app.call_from_thread(self._reasoning_efforts_failed, str(error))
+        else:
+            if self.is_mounted:
+                self.app.call_from_thread(self._reasoning_efforts_loaded, efforts)
+
+    def _reasoning_efforts_failed(self, message: str) -> None:
+        if not self.is_mounted:
+            return
+        self.query_one("#discover-reasoning", Button).disabled = False
+        self.query_one("#reasoning-status", Static).update("서버 지원 단계 조회 실패: " + message)
+
+    def _reasoning_efforts_loaded(self, efforts: list[str]) -> None:
+        if not self.is_mounted:
+            return
+        labels = {
+            "auto": "자동 (auto)", "none": "끔 (none)", "low": "낮음 (low)",
+            "medium": "중간 (medium)", "high": "높음 (high)", "xhigh": "최고 (xhigh)",
+        }
+        select = self.query_one("#reasoning-effort", Select)
+        current = select.value
+        options = [("Default (서버 기본값)", "")] + [(labels.get(level, level), level) for level in efforts]
+        if not efforts and current:
+            options.append((f"저장된 설정 ({current}, 미확인)", current))
+        select.set_options(options)
+        select.value = current if current in efforts or (not efforts and current) else ""
+        self.query_one("#discover-reasoning", Button).disabled = False
+        if efforts:
+            status = "서버 지원 단계: " + ", ".join(efforts)
+        elif current:
+            status = "서버 지원 단계: 목록 미공개 (저장된 값은 미확인)"
+        else:
+            status = "서버 지원 단계: 공개되지 않았거나 조회할 수 없습니다."
+        self.query_one("#reasoning-status", Static).update(status)
+
     def on_button_pressed(self, event: Button.Pressed) -> None:
         if event.button.id == "cancel":
             self.action_dismiss()
+            return
+        if event.button.id == "discover-reasoning":
+            self.discover_reasoning_efforts()
+            return
+        if event.button.id != "save":
             return
         try:
             def value(name: str) -> str:
@@ -303,6 +382,7 @@ class SettingsScreen(ModalScreen):
             data["timeout"] = float(value("timeout"))
             data["temperature"] = float(value("temperature")) if value("temperature") else None
             data["max_tokens"] = int(value("max_tokens")) if value("max_tokens") else None
+            data["reasoning_effort"] = self.query_one("#reasoning-effort", Select).value
             data["port"] = int(value("port")) if value("port") else None
             if not 1 <= data["timeout"] <= 1800 or (data["temperature"] is not None and not 0 <= data["temperature"] <= 2) or (data["max_tokens"] is not None and data["max_tokens"] < 1) or (data["port"] is not None and not 1 <= data["port"] <= 65535):
                 raise ValueError("Timeout, temperature, max tokens 또는 port 범위를 확인하세요.")
@@ -321,9 +401,13 @@ class SettingsScreen(ModalScreen):
 
     def _validate(self, data: dict[str, Any]) -> None:
         try:
-            models = parse_available_models(fetch_models_response(data))
+            models_raw = fetch_models_response(data)
+            models = parse_available_models(models_raw)
             if data["model"] not in models:
                 raise ValueError("서버 모델 목록에 지정한 모델이 없습니다.")
+            efforts = fetch_reasoning_efforts(data, models_raw)
+            if data["reasoning_effort"] and efforts and data["reasoning_effort"] not in efforts:
+                raise ValueError("선택한 추론 깊이를 현재 엔드포인트에서 확인할 수 없습니다. 다시 조회하세요.")
             path = Path(self.args.config_path)
             saved = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
             saved.update(data)
@@ -531,6 +615,7 @@ class ChatApp(App):
         if self.args.max_tokens is not None:
             payload["max_tokens"] = self.args.max_tokens
         apply_qwen_thinking_setting(payload, self.args.model, self.args.disable_qwen_thinking)
+        apply_reasoning_effort_setting(payload, getattr(self.args, "reasoning_effort", ""))
         self.partial = self.reasoning = ""
         self.busy = True
         self.status("연결 중…")

@@ -137,6 +137,7 @@
           <div class="field"><label for="temperature">Temperature (선택)</label><input id="temperature" name="temperature" type="number" min="0" max="2" step="0.1" placeholder="API 기본값"></div>
           <div class="field"><label for="max-tokens">최대 생성 토큰 (선택)</label><input id="max-tokens" name="max_tokens" type="number" min="1" step="1" placeholder="API 기본값"></div>
         </div>
+        <div class="field"><label>서버 지원 단계</label><small id="reasoning-effort-status">서버 지원 단계: 조회 대기</small><label for="reasoning-effort">추론 깊이 ▾</label><div class="grid-two"><select id="reasoning-effort" aria-label="추론 깊이 선택"><option value="">Default (서버 기본값)</option></select><button class="action-btn" id="load-reasoning-efforts" type="button">다시 조회</button></div></div>
         <div class="field"><label class="check-row"><input id="disable-qwen-thinking" type="checkbox"> Qwen 추론 끄기</label><small>모델 ID에 Qwen이 포함된 경우에만 요청에 적용됩니다.</small></div>
         <div class="field"><label>입력 키 동작</label><label class="check-row"><input id="enter-sends" type="checkbox"> Enter로 전송 (끄면 Enter 줄바꿈 · Ctrl+Enter 전송)</label></div>
         <div class="field"><label>실행 UI</label><label class="check-row"><input id="tui-enabled" type="checkbox"> 터미널 TUI도 실행 (웹 호스팅과 함께 실행 가능)</label></div>
@@ -378,6 +379,11 @@
     document.querySelector('#timeout').value = config.timeout ?? 180;
     document.querySelector('#temperature').value = config.temperature ?? '';
     document.querySelector('#max-tokens').value = config.max_tokens ?? '';
+    const effortSelect = document.querySelector('#reasoning-effort');
+    effortSelect.replaceChildren(new Option('Default (서버 기본값)', ''));
+    if (config.reasoning_effort) effortSelect.add(new Option(`저장된 설정 (${config.reasoning_effort})`, config.reasoning_effort));
+    effortSelect.value = config.reasoning_effort || '';
+    document.querySelector('#reasoning-effort-status').textContent = '서버 지원 단계: 조회 대기';
     document.querySelector('#disable-qwen-thinking').checked = config.disable_qwen_thinking === true;
     document.querySelector('#enter-sends').checked = config.enter_sends !== false;
     document.querySelector('#tui-enabled').checked = config.tui_enabled !== false;
@@ -426,9 +432,39 @@
       return null;
     }
   }
+  async function loadReasoningEfforts() {
+    const select = document.querySelector('#reasoning-effort');
+    const status = document.querySelector('#reasoning-effort-status');
+    const selected = select.value;
+    status.textContent = '서버 지원 단계: 현재 엔드포인트 조회 중…';
+    try {
+      const response = await fetch('/api/reasoning-efforts', {
+        method:'POST', headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({endpoint:document.querySelector('#endpoint').value.trim(), model:document.querySelector('#model').value.trim(), api_key:document.querySelector('#api-key').value, clear_api_key:document.querySelector('#clear-api-key').checked})
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || response.statusText);
+      const labels = {auto:'자동 (auto)', none:'끔 (none)', low:'낮음 (low)', medium:'중간 (medium)', high:'높음 (high)', xhigh:'최고 (xhigh)'};
+      const efforts = result.reasoning_efforts || [];
+      select.replaceChildren(new Option('Default (서버 기본값)', ''));
+      for (const effort of efforts) select.add(new Option(labels[effort] || effort, effort));
+      if (!efforts.length && selected) select.add(new Option(`저장된 설정 (${selected}, 미확인)`, selected));
+      select.value = efforts.includes(selected) || (!efforts.length && selected) ? selected : '';
+      status.textContent = efforts.length
+        ? `서버 지원 단계: ${efforts.join(', ')}`
+        : selected ? '서버 지원 단계: 목록 미공개 (저장된 값은 미확인)'
+        : '서버 지원 단계: 공개되지 않았거나 조회할 수 없습니다.';
+    } catch (error) {
+      status.textContent = `추론 깊이 조회 실패: ${error.message}`;
+    }
+  }
   document.querySelector('#load-models').addEventListener('click', loadModels);
+  document.querySelector('#load-reasoning-efforts').addEventListener('click', loadReasoningEfforts);
   document.querySelector('#model-list').addEventListener('change', event => {
-    if (event.target.value) document.querySelector('#model').value = event.target.value;
+    if (event.target.value) {
+      document.querySelector('#model').value = event.target.value;
+      loadReasoningEfforts();
+    }
   });
   document.querySelector('#model-list').addEventListener('keydown', event => {
     if (event.key === 'Enter' && event.target.value) {
@@ -439,7 +475,7 @@
   });
 
   document.querySelector('#open-settings').addEventListener('click', async () => {
-    try { await loadSettings(); dialog.showModal(); }
+    try { await loadSettings(); dialog.showModal(); loadReasoningEfforts(); }
     catch (error) { toast(error.message); }
   });
   document.querySelector('#close-settings').addEventListener('click', () => dialog.close());
@@ -463,6 +499,7 @@
       timeout:document.querySelector('#timeout').value,
       temperature:document.querySelector('#temperature').value,
       max_tokens:document.querySelector('#max-tokens').value,
+      reasoning_effort:document.querySelector('#reasoning-effort').value,
       disable_qwen_thinking:document.querySelector('#disable-qwen-thinking').checked,
       enter_sends:document.querySelector('#enter-sends').checked,
       tui_enabled:document.querySelector('#tui-enabled').checked,

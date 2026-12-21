@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -20,7 +21,7 @@ from typing import Any
 
 from contextlib import ExitStack
 
-from lchat import ResponseLog, __version__, apply_qwen_thinking_setting, parse_bool
+from lchat import ResponseLog, __version__, apply_qwen_thinking_setting, apply_reasoning_effort_setting, parse_bool
 
 ROOT = Path(__file__).resolve().parent
 DEFAULT_CONFIG_PATH = Path(os.getenv("XDG_CONFIG_HOME", Path.home() / ".config")) / "lchat" / "config.json"
@@ -36,6 +37,7 @@ DEFAULTS: dict[str, Any] = {
     "timeout": 180,
     "temperature": None,
     "max_tokens": None,
+    "reasoning_effort": "",
     "disable_qwen_thinking": False,
 }
 
@@ -144,6 +146,148 @@ def parse_available_models(raw: bytes) -> list[str]:
     return available
 
 
+REASONING_EFFORT_FIELDS = (
+    "reasoning_efforts", "supported_reasoning_efforts", "reasoning_levels",
+    "thinking_levels", "effort_levels", "supported_efforts", "efforts", "levels",
+)
+MUSE_GLIMMER_REASONING_EFFORTS = ["auto", "none", "low", "medium", "high", "xhigh"]
+
+
+def _effort_values(value: Any) -> list[str]:
+    if isinstance(value, str):
+        candidates = [value]
+    elif isinstance(value, list):
+        candidates = []
+        for item in value:
+            if isinstance(item, str):
+                candidates.append(item)
+            elif isinstance(item, dict):
+                candidates.extend(item.get(key) for key in ("value", "id", "name") if isinstance(item.get(key), str))
+    else:
+        return []
+    result: list[str] = []
+    for candidate in candidates:
+        effort = candidate.strip()
+        if effort and len(effort) <= 64 and re.fullmatch(r"[A-Za-z0-9_.-]+", effort) and effort not in result:
+            result.append(effort)
+    return result
+
+
+def _metadata_efforts(value: Any, depth: int = 0) -> list[str]:
+    if not isinstance(value, dict) or depth > 3:
+        return []
+    found: list[str] = []
+    for key in REASONING_EFFORT_FIELDS:
+        found.extend(_effort_values(value.get(key)))
+    reasoning = value.get("reasoning_effort")
+    if isinstance(reasoning, (list, str)):
+        found.extend(_effort_values(reasoning))
+    elif isinstance(reasoning, dict):
+        found.extend(_metadata_efforts(reasoning, depth + 1))
+    for key in ("reasoning", "capabilities", "metadata", "supported_parameters"):
+        nested = value.get(key)
+        if isinstance(nested, dict):
+            found.extend(_metadata_efforts(nested, depth + 1))
+    return list(dict.fromkeys(found))
+
+
+def _has_muse_glimmer_family(value: Any, depth: int = 0) -> bool:
+    if not isinstance(value, dict) or depth > 3:
+        return False
+    family = value.get("family")
+    if isinstance(family, str) and re.sub(r"[^a-z]", "", family.casefold()) == "museglimmer":
+        return True
+    return any(
+        _has_muse_glimmer_family(value.get(key), depth + 1)
+        for key in ("data", "model", "capabilities", "metadata")
+    )
+
+
+def parse_reasoning_efforts(
+    models_raw: bytes | None,
+    health_raw: list[bytes] | bytes | None = None,
+    model: str = "",
+) -> list[str]:
+    """Read advertised reasoning levels, with a known MuseGlimmer health fallback."""
+    efforts: list[str] = []
+    is_muse_glimmer = False
+    if models_raw:
+        try:
+            payload = json.loads(models_raw.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            payload = None
+        entries = payload.get("data", payload.get("models", [])) if isinstance(payload, dict) else []
+        if isinstance(payload, dict):
+            efforts.extend(_metadata_efforts(payload))
+            is_muse_glimmer = _has_muse_glimmer_family(payload)
+        if isinstance(entries, list):
+            matching = [entry for entry in entries if isinstance(entry, dict) and (entry.get("id") or entry.get("name")) == model]
+            selected = matching or [entry for entry in entries if isinstance(entry, dict)]
+            for entry in selected:
+                efforts.extend(_metadata_efforts(entry))
+                is_muse_glimmer = is_muse_glimmer or _has_muse_glimmer_family(entry)
+    health_items = health_raw if isinstance(health_raw, list) else ([health_raw] if health_raw else [])
+    for raw in health_items:
+        try:
+            health = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            continue
+        efforts.extend(_metadata_efforts(health))
+        is_muse_glimmer = is_muse_glimmer or _has_muse_glimmer_family(health)
+    efforts = list(dict.fromkeys(efforts))
+    if efforts:
+        return efforts
+    return MUSE_GLIMMER_REASONING_EFFORTS.copy() if is_muse_glimmer else []
+
+
+def _get_optional_json(url: str, config: dict[str, Any]) -> bytes | None:
+    headers = {"Accept": "application/json"}
+    if config.get("api_key"):
+        headers["Authorization"] = f"Bearer {config['api_key']}"
+    try:
+        request = urllib.request.Request(url, headers=headers, method="GET")
+        with urllib.request.urlopen(request, timeout=min(float(config.get("timeout", 5)), 5)) as response:
+            return response.read()
+    except urllib.error.HTTPError as error:
+        error.close()
+        return None
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+        return None
+
+
+def fetch_reasoning_efforts(config: dict[str, Any], models_raw: bytes | None = None) -> list[str]:
+    """Query model metadata and common health routes for supported reasoning efforts."""
+    try:
+        base = api_base(config["endpoint"])
+    except (KeyError, ValueError):
+        return []
+    try:
+        probe_timeout = max(0.1, min(float(config.get("timeout", 5)), 5))
+    except (TypeError, ValueError):
+        probe_timeout = 5
+    safe_config = {**config, "timeout": probe_timeout}
+    if models_raw is None:
+        try:
+            models_raw = fetch_models_response(safe_config)
+        except CheckError:
+            models_raw = None
+    health_urls = [base + "/health"]
+    if base.endswith("/v1"):
+        health_urls.append(base[:-3].rstrip("/") + "/health")
+    else:
+        health_urls.append(base + "/v1/health")
+    health_payloads: list[bytes] = []
+    seen_urls: set[str] = set()
+    for url in health_urls:
+        if url in seen_urls:
+            continue
+        seen_urls.add(url)
+        raw = _get_optional_json(url, safe_config)
+        if raw:
+            health_payloads.append(raw)
+    return parse_reasoning_efforts(models_raw, health_payloads, str(config.get("model", "")))
+
+
 def verify_model_exists(model: str, available: list[str]) -> None:
     if model not in available:
         suggestions = "\n사용 가능한 모델: " + (", ".join(available[:40]) if available else "(목록이 비어 있음)")
@@ -181,6 +325,7 @@ def load_config(path: Path) -> dict[str, Any]:
         "LCHAT_TIMEOUT": ("timeout", float),
         "LCHAT_TEMPERATURE": ("temperature", float),
         "LCHAT_MAX_TOKENS": ("max_tokens", int),
+        "LCHAT_REASONING_EFFORT": ("reasoning_effort", str),
         "LCHAT_DISABLE_QWEN_THINKING": ("disable_qwen_thinking", parse_bool),
     }
     try:
@@ -264,6 +409,7 @@ def make_handler(state: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
                     "timeout": config["timeout"],
                     "temperature": config["temperature"],
                     "max_tokens": config["max_tokens"],
+                    "reasoning_effort": config.get("reasoning_effort", ""),
                     "disable_qwen_thinking": config["disable_qwen_thinking"],
                     "host": config["host"],
                     "port": config["port"],
@@ -280,6 +426,9 @@ def make_handler(state: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
                 return
             if self.path == "/api/models":
                 self.list_models()
+                return
+            if self.path == "/api/reasoning-efforts":
+                self.list_reasoning_efforts()
                 return
             if self.path == "/api/chat":
                 self.chat()
@@ -323,6 +472,29 @@ def make_handler(state: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
                 return
             send_json(self, 200, {"models": models})
 
+        def list_reasoning_efforts(self) -> None:
+            incoming = self.read_json_body()
+            if incoming is None:
+                return
+            candidate = self.config_snapshot()
+            endpoint = incoming.get("endpoint", candidate["endpoint"])
+            if not isinstance(endpoint, str) or not endpoint.strip():
+                send_json(self, 400, {"error": "Endpoint를 입력하세요."})
+                return
+            candidate["endpoint"] = endpoint.strip()
+            if "model" in incoming:
+                if not isinstance(incoming["model"], str):
+                    send_json(self, 400, {"error": "model 값은 문자열이어야 합니다."})
+                    return
+                candidate["model"] = incoming["model"].strip()
+            if incoming.get("clear_api_key") is True:
+                candidate["api_key"] = ""
+            elif isinstance(incoming.get("api_key"), str) and incoming["api_key"].strip():
+                candidate["api_key"] = incoming["api_key"].strip()
+            candidate["timeout"] = min(float(candidate["timeout"]), 5)
+            efforts = fetch_reasoning_efforts(candidate)
+            send_json(self, 200, {"reasoning_efforts": efforts})
+
         def update_settings(self) -> None:
             incoming = self.read_json_body()
             if incoming is None:
@@ -356,6 +528,11 @@ def make_handler(state: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
                     send_json(self, 400, {"error": "disable_qwen_thinking는 true/false여야 합니다."})
                     return
                 candidate["disable_qwen_thinking"] = incoming["disable_qwen_thinking"]
+            if "reasoning_effort" in incoming:
+                if not isinstance(incoming["reasoning_effort"], str):
+                    send_json(self, 400, {"error": "reasoning_effort는 문자열이어야 합니다."})
+                    return
+                candidate["reasoning_effort"] = incoming["reasoning_effort"].strip()
             if "host" in incoming:
                 if not isinstance(incoming["host"], str):
                     send_json(self, 400, {"error": "host 값은 문자열이어야 합니다."})
@@ -411,6 +588,10 @@ def make_handler(state: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
                 models = parse_available_models(raw_models)
                 verify_model_exists(candidate["model"], models)
                 server_log(f"[settings] model 확인: {candidate['model']} OK")
+                if candidate.get("reasoning_effort"):
+                    efforts = fetch_reasoning_efforts(candidate, raw_models)
+                    if efforts and candidate["reasoning_effort"] not in efforts:
+                        raise CheckError("reasoning", "선택한 추론 깊이를 현재 엔드포인트에서 확인할 수 없습니다. 설정에서 다시 조회하세요.")
                 with state["lock"]:
                     save_config(state["config_path"], candidate)
                     state["config"] = candidate
@@ -432,6 +613,7 @@ def make_handler(state: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
                 "enter_sends": candidate["enter_sends"],
                 "tui_enabled": candidate["tui_enabled"],
                 "disable_qwen_thinking": candidate["disable_qwen_thinking"],
+                "reasoning_effort": candidate.get("reasoning_effort", ""),
                 "restart_required": candidate["host"] != current["host"] or candidate["port"] != current["port"] or candidate["tui_enabled"] != current["tui_enabled"],
                 "message": "Endpoint와 모델을 확인하고 설정을 저장했습니다.",
             })
@@ -460,6 +642,7 @@ def make_handler(state: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
             if config["max_tokens"] is not None:
                 payload["max_tokens"] = config["max_tokens"]
             apply_qwen_thinking_setting(payload, config["model"], config["disable_qwen_thinking"])
+            apply_reasoning_effort_setting(payload, config.get("reasoning_effort", ""))
             headers = {"Content-Type": "application/json", "Accept": "text/event-stream"}
             if config.get("api_key"):
                 headers["Authorization"] = f"Bearer {config['api_key']}"
@@ -547,6 +730,7 @@ def main() -> int:
     parser.add_argument("--timeout", type=float, help="Upstream timeout in seconds; env: LCHAT_TIMEOUT")
     parser.add_argument("--temperature", type=float, help="Sampling temperature; env: LCHAT_TEMPERATURE")
     parser.add_argument("--max-tokens", type=int, help="Maximum generated tokens; env: LCHAT_MAX_TOKENS")
+    parser.add_argument("--reasoning-effort", help="Endpoint-supported reasoning effort; env: LCHAT_REASONING_EFFORT")
     parser.add_argument("--no-stream", action="store_true", help="Disable streaming in the terminal UI")
     parser.add_argument("--log", action="store_true", help="Save raw API responses and decoded text under ./log")
     parser.add_argument("--config", nargs="?", const="", metavar="FILE",
@@ -583,7 +767,7 @@ def main() -> int:
     if not isinstance(config.get("disable_qwen_thinking"), bool):
         parser.error("설정 파일의 disable_qwen_thinking은 true/false여야 합니다.")
     launch_tui = args.tui or (config["tui_enabled"] and not args.no_tui)
-    for key in ("endpoint", "model", "api_key", "system", "host", "port", "timeout", "temperature", "max_tokens"):
+    for key in ("endpoint", "model", "api_key", "system", "host", "port", "timeout", "temperature", "max_tokens", "reasoning_effort"):
         value = getattr(args, key)
         if value is not None:
             config[key] = value
@@ -609,6 +793,8 @@ def main() -> int:
             command.extend(("--temperature", str(config["temperature"])))
         if config.get("max_tokens") not in (None, ""):
             command.extend(("--max-tokens", str(config["max_tokens"])))
+        if config.get("reasoning_effort"):
+            command.extend(("--reasoning-effort", str(config["reasoning_effort"])))
         if force_tui is True:
             command.append("--tui")
         elif force_tui is False:
@@ -650,6 +836,8 @@ def main() -> int:
         parser.error("--temperature는 0~2 범위여야 합니다.")
     if config["max_tokens"] is not None and config["max_tokens"] < 1:
         parser.error("--max-tokens는 1 이상이어야 합니다.")
+    if not isinstance(config.get("reasoning_effort", ""), str):
+        parser.error("reasoning_effort 설정은 문자열이어야 합니다.")
     try:
         completion_url(config["endpoint"])
     except ValueError as error:
